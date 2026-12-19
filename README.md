@@ -6,7 +6,7 @@
 > **Blinding Lights** by The Weeknd is the most-streamed song of all time on Spotify, with **5,727,635,948** streams. It's still adding about **1.38M** a day.
 > *Data from kworb.net/spotify/songs.html · as of Dec 17, 2026*
 
-SpotifyMuse never makes numbers up. A parser (Claude, or a built-in rule-based parser) turns the question into a structured query plan; a deterministic executor runs that plan against a database of kworb.net scrapes and writes the answer from the rows it read.
+SpotifyMuse never makes numbers up. A parser (a free built-in rule-based parser, or optionally Claude) turns the question into a structured query plan; a deterministic executor runs that plan against a database of kworb.net scrapes and writes the answer from the rows it read.
 
 ## Features
 
@@ -69,13 +69,15 @@ Open http://localhost:3000.
 
 ### Optional: Claude for question parsing
 
-Without an API key, SpotifyMuse uses its rule-based parser, which handles the common question shapes above. With a key, Claude parses questions instead and handles far more phrasings and follow-ups. Either way, Claude never writes the numbers: it only produces the query plan.
+**SpotifyMuse is free to run by default.** With no API key, the built-in rule-based parser turns questions into query plans, and it handles the common question shapes above.
+
+If you add a key, Claude parses the question instead, which copes with many more phrasings and follow-ups. It only rewrites the question into a small JSON plan; it never sees the data or writes the numbers. The default model is **Claude Haiku 5.5** (`claude-haiku-5-5`), the cheapest Claude model, at low effort. A question uses roughly 1–2K input and a few hundred output tokens, so this is a fraction of a cent per question. Parsed plans are also cached for an hour, so repeated questions cost nothing.
 
 ```bash
 ant auth login   # or set ANTHROPIC_API_KEY in .env
 ```
 
-The model defaults to `claude-opus-5-5` (override with `SPOTIFYMUSE_MODEL`). Requests use low effort, structured outputs (the plan is validated against a Zod schema), prompt caching of the system prompt, and server-side refusal fallbacks (`fallbacks: "default"`). If the Claude call fails for any reason, the rule-based parser answers instead. Each answer shows which parser was used.
+Override the model with `SPOTIFYMUSE_MODEL` (for larger models, server-side refusal fallbacks are turned on automatically). If a Claude call fails for any reason, the rule-based parser answers instead. Each answer shows which parser was used.
 
 ## Data and the daily refresh
 
@@ -187,7 +189,7 @@ Ambiguity is handled by stating the assumption in the answer, for example “"Wh
 
 ## Configuration
 
-See `.env.example`: `DATABASE_URL`, `ANTHROPIC_API_KEY`, `SPOTIFYMUSE_MODEL`, `ADMIN_TOKEN`, `CRON_SECRET`, `SCRAPE_COUNTRIES`, `SCRAPE_TOTALS_COUNTRIES`, `SCRAPE_DELAY_MS`, `REFRESH_CRON`, `RATE_LIMIT_PER_MINUTE`, `LOG_LEVEL`.
+See `.env.example`: `DATABASE_URL`, `ANTHROPIC_API_KEY` (optional), `SPOTIFYMUSE_MODEL`, `ADMIN_TOKEN`, `CRON_SECRET`, `SCRAPE_COUNTRIES`, `SCRAPE_TOTALS_COUNTRIES`, `SCRAPE_DELAY_MS`, `REFRESH_CRON`, `RATE_LIMIT_PER_MINUTE`, `LOG_LEVEL`.
 
 ## Development
 

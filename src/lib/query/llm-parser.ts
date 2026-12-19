@@ -52,7 +52,12 @@ How to choose fields:
 
 /** Ask Claude to turn a question into a QueryPlan. Throws if the API call fails. */
 export async function parseWithClaude(question: string, context: TurnContext[] = []): Promise<QueryPlan> {
-  const model = process.env.SPOTIFYMUSE_MODEL || "claude-opus-5-5";
+  // Haiku is the cheapest Claude model and plenty for turning one question into a small JSON plan.
+  const model = process.env.SPOTIFYMUSE_MODEL || "claude-haiku-5-5";
+  // Server-side refusal fallbacks exist for Opus/Sonnet/Fable but not Haiku.
+  const fallback = /^claude-(opus|sonnet|fable)/.test(model)
+    ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }
+    : {};
   const today = new Date().toISOString().slice(0, 10);
   const history = context
     .slice(-3)
@@ -63,10 +68,8 @@ export async function parseWithClaude(question: string, context: TurnContext[] =
 
   const response = await getClient().beta.messages.parse({
     model,
-    max_tokens: 4000,
-    // Refusals are very unlikely here, but if one happens the API retries on a fallback model.
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
+    max_tokens: 4000, // room for brief thinking plus the plan
+    ...fallback,
     output_config: { effort: "low", format: betaZodOutputFormat(QueryPlanSchema) },
     system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
     messages: [{ role: "user", content }],
