@@ -1,1 +1,204 @@
 # SpotifyMuse
+
+**StatMuse for Spotify.** Ask questions about Spotify streaming stats in plain English and get a sourced, conversational answer, backed by a table, a chart and a link to the kworb.net page every number came from.
+
+> “What is the most streamed song of all time on Spotify?”
+> **Blinding Lights** by The Weeknd is the most-streamed song of all time on Spotify, with **5,727,635,948** streams. It's still adding about **1.38M** a day.
+> *Data from kworb.net/spotify/songs.html · as of Dec 17, 2026*
+
+SpotifyMuse never makes numbers up. A parser (Claude, or a built-in rule-based parser) turns the question into a structured query plan; a deterministic executor runs that plan against a database of kworb.net scrapes and writes the answer from the rows it read.
+
+## Features
+
+- **Natural-language questions**: rankings, single-entity lookups, comparisons, charts by market, chart records, biggest gainers and losers, counts with thresholds, and history.
+- **Conversation threads**: follow-ups like “what about the UK?”, “and weekly?” or “what about monthly listeners?” reuse the previous question's plan.
+- **Answer first, then data**: a headline answer, a sortable-looking data table with “explain this number” tooltips on column headers, a bar or line chart, footnotes, any assumptions it made, and source links with the data date.
+- **Clickable entities**: every song and artist links to a detail page (stats, chart positions in every market, chart career, history charts), and has a quick-ask button.
+- **Compare mode** (`/compare`): put 2–5 artists or songs side by side, with autocomplete.
+- **Export**: copy a shareable link (`/?q=…`), download the table as CSV, or the whole answer as a PNG.
+- **Data status page** (`/status`): freshness, row counts, markets and the result of every scraper.
+- **Dark and light mode**, responsive down to phone widths, and recent questions saved in the browser.
+- **Caching and rate limiting**: answers are cached per data version (an LRU cache, invalidated by each scrape); `/api/ask` is rate-limited per IP.
+
+## Example questions
+
+- What is the most streamed song of all time on Spotify?
+- Who has the highest daily streams right now?
+- How many streams does Blinding Lights have and how many does it get per day?
+- Which songs entered the global top 10 this week?
+- Compare the total streams of Taylor Swift and Drake
+- Top 10 songs by daily streams in the US yesterday
+- What song has spent the most days on the global daily chart?
+- Show me the biggest gainers in the last 7 days
+- Artist with the most monthly listeners right now
+- Top songs by Taylor Swift · How many songs have over 3 billion streams? · Number one song in the UK
+- Which song has spent the most weeks in the top 10 of the US weekly chart? · New entries on the US daily chart
+- Which artists gained the most monthly listeners today? · Show the stream history of Blinding Lights
+
+## Quick start
+
+Requires Node.js 20+ (22 recommended).
+
+```bash
+git clone https://github.com/rajtiller/SpotifyMuse.git
+```
+
+```bash
+cd SpotifyMuse
+```
+
+```bash
+npm install
+```
+
+```bash
+cp .env.example .env
+```
+
+```bash
+npm run setup
+```
+
+```bash
+npm run dev
+```
+
+Open http://localhost:3000.
+
+`npm run setup` creates the SQLite database, imports the bundled snapshot (`prisma/seed/snapshot.json.gz`, so the app works on first run even offline), and then scrapes kworb.net live for the freshest data (about 2 minutes, since requests are spaced 1.5 s apart). Use `npx tsx scripts/seed.ts --offline` to skip the live scrape.
+
+### Optional: Claude for question parsing
+
+Without an API key, SpotifyMuse uses its rule-based parser, which handles the common question shapes above. With a key, Claude parses questions instead and handles far more phrasings and follow-ups. Either way, Claude never writes the numbers: it only produces the query plan.
+
+```bash
+ant auth login   # or set ANTHROPIC_API_KEY in .env
+```
+
+The model defaults to `claude-opus-5-5` (override with `SPOTIFYMUSE_MODEL`). Requests use low effort, structured outputs (the plan is validated against a Zod schema), prompt caching of the system prompt, and server-side refusal fallbacks (`fallbacks: "default"`). If the Claude call fails for any reason, the rule-based parser answers instead. Each answer shows which parser was used.
+
+## Data and the daily refresh
+
+All data comes from public pages on [kworb.net](https://kworb.net/spotify/):
+
+| Page | What it provides |
+| --- | --- |
+| `songs.html` | All-time most-streamed songs: total and daily streams |
+| `artists.html` | Artist totals: total, daily, as lead, solo, as feature (published in millions; stored as full numbers) |
+| `listeners.html` | Monthly listeners: rank, listeners, daily change, peak rank, peak listeners |
+| `country/{market}_daily.html`, `_weekly.html` | Daily and weekly charts: position, change (NEW/RE), days/weeks, peak, times at peak, streams, change, 7-day, total |
+| `country/{market}_daily_totals.html`, `_weekly_totals.html` | Chart careers: days/weeks on chart, top-10 runs, peak, biggest single day/week, total chart streams |
+
+Markets default to global plus `us, gb, ca, au, de, fr, es, it, br, mx, jp, in, se, nl, ph` (`SCRAPE_COUNTRIES`); totals pages are scraped for `global, us, gb` (`SCRAPE_TOTALS_COUNTRIES`).
+
+**Refreshing.** Every scrape stores a dated snapshot, so history and trend answers grow richer each day.
+
+- `npm run scrape`: scrape everything now (`-- --only songs,chart:global` for a subset, `-- --force` to bypass the 30-minute HTML cache).
+- `npm run scheduler`: a long-running worker for self-hosting that scrapes daily at `REFRESH_CRON` (default `20 14 * * *` UTC, after kworb's daily update). Add `-- --now` to also run immediately.
+- **Vercel**: `vercel.json` schedules `GET /api/cron/refresh` daily; Vercel sends `Authorization: Bearer $CRON_SECRET`.
+- **Manual / admin**: force a refresh over HTTP.
+
+```bash
+curl -X POST http://localhost:3000/api/admin/refresh -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" -d '{"only":["songs","chart:global"]}'
+```
+
+**Being polite.** The scraper identifies itself with a descriptive User-Agent, waits `SCRAPE_DELAY_MS` (1.5 s) between requests, sends conditional requests (`If-None-Match`/`If-Modified-Since`), retries with backoff, and caches pages on disk under `.cache/`. A full run is 41 requests, once a day.
+
+**Behind an HTTPS proxy?** Node's built-in `fetch` ignores `HTTPS_PROXY` unless you run with `NODE_USE_ENV_PROXY=1` (Node 22.21+).
+
+## Architecture
+
+```
+question ──► parser ──────────────► QueryPlan ──► executor ──► Answer ──► UI
+             Claude (structured        (Zod)      Prisma        headline, table,
+             output) or rule-based                queries       chart, sources
+             parser as fallback                      ▲
+                                                     │
+kworb.net ──► scraper (cheerio) ──► store (upserts, snapshots) ──► SQLite / Postgres
+              daily: cron / scheduler / admin endpoint
+```
+
+```
+prisma/
+  schema.prisma          Data model (see below)
+  migrations/            SQL migrations
+  seed/snapshot.json.gz  Bundled data so the first run works offline
+scripts/
+  scrape.ts              npm run scrape
+  scheduler.ts           npm run scheduler (daily cron worker)
+  seed.ts                npm run db:seed (snapshot import + live scrape)
+  export-snapshot.ts     npm run db:export (refresh the bundled snapshot)
+src/lib/scraper/
+  http.ts                Polite fetch: User-Agent, delay, retries, conditional requests, disk cache
+  parse.ts               Header-driven HTML table parsing, numbers, credits, page dates
+  sources.ts             Registry of kworb pages and their parsers  ← add new pages here
+  store.ts               Upserts, ID linking for songs.html, synthetic-ID reconciliation
+  run.ts                 Runs all sources, logs each to ScrapeRun
+src/lib/query/
+  plan.ts                QueryPlan schema (intents, metrics, filters)
+  llm-parser.ts          Claude → QueryPlan
+  rule-parser.ts         Regex/heuristic → QueryPlan (fallback, no key needed)
+  resolve.ts             Fuzzy song/artist name resolution with popularity tie-breaks
+  execute.ts             One function per intent; composes grounded answers
+  index.ts               ask(): parse → execute, with caching
+src/app/
+  page.tsx               Ask experience (thread, examples, history)
+  artist/[id], track/[id]  Detail pages
+  compare/, status/      Compare mode and data status
+  api/ask, api/status, api/suggest, api/admin/refresh, api/cron/refresh
+```
+
+### Data model
+
+- `Artist`, `Track`: keyed by Spotify IDs taken from kworb's links; `TrackArtist` holds credits in order (lead first).
+- `TrackStat`, `ArtistStat`, `ListenerStat`: one row per entity per data date (the history).
+- `ChartEntry`: one row per song per chart (market × daily/weekly × date).
+- `ChartTotal`: chart career totals per song and chart (latest values).
+- `ScrapeRun`: a log of every scrape, used for “last updated” and the status page.
+
+`songs.html` prints plain text with no Spotify IDs, so each row is linked to a known track with the same lead artist and title (from the chart and totals pages). Unlinked rows get a stable synthetic ID (prefixed `x`) and are merged automatically once a chart page supplies the real ID. List pages carry no date, so they take the date of the newest global daily chart, since kworb regenerates them together.
+
+### Query plans
+
+| Intent | Example |
+| --- | --- |
+| `top_tracks` | most streamed songs (all-time or daily), optionally by an artist |
+| `top_artists` | by total streams, daily streams or monthly listeners |
+| `chart` | a market's daily/weekly chart; new entries; songs that entered the top N |
+| `track_stats` / `artist_stats` | numbers for a named song or artist |
+| `compare` | 2+ artists or songs, with a gap, catch-up estimate and history lines |
+| `chart_records` | most days/weeks on chart, most top-10 days, biggest single day |
+| `movers` | biggest gainers/losers (1-day or 7-day streams, or monthly listeners) |
+| `history` | streams, listeners or chart position over stored snapshots |
+| `count` | songs over a threshold; an artist's songs on a chart |
+
+Ambiguity is handled by stating the assumption in the answer, for example “"Who" read as an artist” or “No data is stored for that date; showing the closest available date”. Questions outside the data (revenue, YouTube, album sales) get a clear “can't answer” instead of a guess.
+
+### Adding a kworb page
+
+1. Write a parser in `src/lib/scraper/sources.ts` that returns one of the existing record kinds (or add a kind plus a `case` in `store.ts`). `parseMainTable` maps columns by header name, so column order doesn't matter.
+2. Register it in `buildSources()` with an id, URL and priority.
+3. Add a fixture under `tests/fixtures/` and a test in `tests/parsers.test.ts`.
+
+## Deployment
+
+- **Vercel**: works as is for the UI and API. Because Vercel's filesystem is ephemeral, use Postgres: change `provider = "sqlite"` to `"postgresql"` in `prisma/schema.prisma`, set `DATABASE_URL`, regenerate migrations (`npx prisma migrate dev`), and set `CRON_SECRET` so the daily cron in `vercel.json` can refresh the data.
+- **Any Node host**: `npm run build && npm start`, plus `npm run scheduler` as a second process (or a system cron running `npm run scrape`).
+
+## Configuration
+
+See `.env.example`: `DATABASE_URL`, `ANTHROPIC_API_KEY`, `SPOTIFYMUSE_MODEL`, `ADMIN_TOKEN`, `CRON_SECRET`, `SCRAPE_COUNTRIES`, `SCRAPE_TOTALS_COUNTRIES`, `SCRAPE_DELAY_MS`, `REFRESH_CRON`, `RATE_LIMIT_PER_MINUTE`, `LOG_LEVEL`.
+
+## Development
+
+```bash
+npm test          # parser + rule-parser tests (fixtures are trimmed real kworb pages)
+```
+
+```bash
+npm run lint      # TypeScript type-check
+```
+
+## Credits
+
+All statistics come from [kworb.net](https://kworb.net/), which compiles them from Spotify's public data. SpotifyMuse is not affiliated with Spotify or kworb.net.

@@ -1,0 +1,167 @@
+// SpotifyMuse data model.
+//
+// Entities (Artist, Track) are keyed by their Spotify IDs, which kworb.net uses
+// in its links. Every statistic is stored as a dated snapshot so that the query
+// engine can answer trend and history questions once several days are scraped.
+//
+// Stream counts are stored as Float (IEEE double): exact for integers up to
+// 2^53, comfortably above any Spotify stream count, and portable across SQLite
+// and Postgres without BigInt serialisation issues.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Artist {
+  id        String   @id // Spotify artist ID
+  name      String
+  nameKey   String // normalised name for lookups
+  updatedAt DateTime @updatedAt
+
+  tracks    TrackArtist[]
+  stats     ArtistStat[]
+  listeners ListenerStat[]
+
+  @@index([nameKey])
+}
+
+model Track {
+  id         String   @id // Spotify track ID
+  title      String
+  titleKey   String // normalised title for lookups
+  artistName String // display credit as kworb shows it, e.g. "The Weeknd"
+  updatedAt  DateTime @updatedAt
+
+  artists      TrackArtist[]
+  stats        TrackStat[]
+  chartEntries ChartEntry[]
+  chartTotals  ChartTotal[]
+
+  @@index([titleKey])
+}
+
+// Credited artists of a track, in credit order (position 0 = lead artist).
+model TrackArtist {
+  trackId  String
+  artistId String
+  position Int
+
+  track  Track  @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  artist Artist @relation(fields: [artistId], references: [id], onDelete: Cascade)
+
+  @@id([trackId, artistId])
+  @@index([artistId])
+}
+
+// All-time stream totals for a track on a given data date (kworb songs.html).
+model TrackStat {
+  trackId      String
+  date         String // YYYY-MM-DD: the date kworb's data refers to
+  totalStreams Float
+  dailyStreams Float?
+
+  track Track @relation(fields: [trackId], references: [id], onDelete: Cascade)
+
+  @@id([trackId, date])
+  @@index([date])
+}
+
+// All-time stream totals for an artist on a given data date (kworb artists.html).
+model ArtistStat {
+  artistId       String
+  date           String
+  totalStreams   Float
+  dailyStreams   Float?
+  leadStreams    Float?
+  soloStreams    Float?
+  featureStreams Float?
+
+  artist Artist @relation(fields: [artistId], references: [id], onDelete: Cascade)
+
+  @@id([artistId, date])
+  @@index([date])
+}
+
+// Monthly listeners for an artist on a given data date (kworb listeners.html).
+model ListenerStat {
+  artistId      String
+  date          String
+  rank          Int?
+  listeners     Float
+  dailyChange   Float?
+  peakRank      Int?
+  peakListeners Float?
+
+  artist Artist @relation(fields: [artistId], references: [id], onDelete: Cascade)
+
+  @@id([artistId, date])
+  @@index([date])
+}
+
+// One row of a daily or weekly chart for one market on one chart date.
+model ChartEntry {
+  id             Int     @id @default(autoincrement())
+  country        String // "global", "us", "gb", ...
+  chartType      String // "daily" | "weekly"
+  chartDate      String // YYYY-MM-DD (for weekly charts: the week's end date)
+  position       Int
+  positionChange String? // "+3", "-2", "=", "NEW", "RE" as shown by kworb
+  trackId        String
+  artistName     String
+  title          String
+  chartRuns      Int? // days (daily) or weeks (weekly) on chart
+  peak           Int?
+  timesAtPeak    Int?
+  streams        Float?
+  streamsChange  Float?
+  sevenDay       Float? // daily charts only: streams over the last 7 days
+  sevenDayChange Float?
+  totalStreams   Float? // total streams accumulated on this chart
+
+  track Track @relation(fields: [trackId], references: [id], onDelete: Cascade)
+
+  @@unique([country, chartType, chartDate, trackId])
+  @@index([country, chartType, chartDate, position])
+  @@index([trackId])
+}
+
+// Career totals of a track on one chart (kworb *_totals.html). Latest values only.
+model ChartTotal {
+  country     String
+  chartType   String
+  trackId     String
+  date        String // data date of the scrape
+  artistName  String
+  title       String
+  chartRuns   Int? // total days / weeks on chart
+  top10Runs   Int? // days / weeks in the top 10
+  peak        Int?
+  timesAtPeak Int?
+  peakStreams Float?
+  totalStreams Float?
+
+  track Track @relation(fields: [trackId], references: [id], onDelete: Cascade)
+
+  @@id([country, chartType, trackId])
+  @@index([country, chartType, chartRuns])
+}
+
+// Log of every scrape, used for "last updated" timestamps and debugging.
+model ScrapeRun {
+  id         Int       @id @default(autoincrement())
+  source     String // scraper id, e.g. "songs", "chart:global:daily"
+  url        String
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  status     String // "running" | "ok" | "error" | "skipped"
+  dataDate   String? // the date the scraped data refers to
+  rows       Int       @default(0)
+  error      String?
+
+  @@index([source, startedAt])
+}

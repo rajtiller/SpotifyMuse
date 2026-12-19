@@ -1,0 +1,113 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--border);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--foreground);
+  --color-positive: var(--positive);
+  --color-negative: var(--negative);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --radius-lg: 0.875rem;
+  --radius-md: 0.625rem;
+  --radius-sm: 0.375rem;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+:root {
+  --background: oklch(0.985 0.003 160);
+  --foreground: oklch(0.2 0.02 160);
+  --card: oklch(1 0 0);
+  --muted: oklch(0.955 0.006 160);
+  --muted-foreground: oklch(0.48 0.02 160);
+  --border: oklch(0.9 0.008 160);
+  --ring: oklch(0.62 0.17 152);
+  --primary: oklch(0.6 0.17 152);
+  --primary-foreground: oklch(0.99 0.01 152);
+  --accent: oklch(0.94 0.04 152);
+  --positive: oklch(0.55 0.16 152);
+  --negative: oklch(0.58 0.2 25);
+  --chart-1: oklch(0.62 0.17 152);
+  --chart-2: oklch(0.6 0.15 250);
+  --chart-3: oklch(0.7 0.15 70);
+  --chart-4: oklch(0.6 0.2 330);
+  --chart-5: oklch(0.65 0.12 200);
+  --chart-6: oklch(0.55 0.18 290);
+}
+
+.dark {
+  --background: oklch(0.16 0.012 160);
+  --foreground: oklch(0.96 0.008 160);
+  --card: oklch(0.2 0.013 160);
+  --muted: oklch(0.25 0.013 160);
+  --muted-foreground: oklch(0.7 0.015 160);
+  --border: oklch(0.3 0.014 160);
+  --ring: oklch(0.72 0.17 152);
+  --primary: oklch(0.74 0.18 152);
+  --primary-foreground: oklch(0.18 0.03 152);
+  --accent: oklch(0.28 0.04 152);
+  --positive: oklch(0.76 0.17 152);
+  --negative: oklch(0.7 0.18 25);
+  --chart-1: oklch(0.74 0.18 152);
+  --chart-2: oklch(0.72 0.13 250);
+  --chart-3: oklch(0.8 0.14 75);
+  --chart-4: oklch(0.72 0.17 340);
+  --chart-5: oklch(0.76 0.11 200);
+  --chart-6: oklch(0.7 0.15 290);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "cv11", "ss01";
+  }
+  ::selection {
+    background: color-mix(in oklch, var(--primary) 35%, transparent);
+  }
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-glow {
+  background:
+    radial-gradient(60rem 30rem at 50% -10%, color-mix(in oklch, var(--primary) 18%, transparent), transparent 70%),
+    radial-gradient(40rem 20rem at 85% 10%, color-mix(in oklch, var(--chart-2) 12%, transparent), transparent 70%);
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-fade-up {
+  animation: fade-up 0.35s ease-out both;
+}
