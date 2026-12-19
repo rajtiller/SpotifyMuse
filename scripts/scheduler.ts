@@ -4,6 +4,7 @@
  *
  *   npm run scheduler            # REFRESH_CRON, default "20 14 * * *" (UTC)
  */
+import "./load-env";
 import cron from "node-cron";
 import { prisma } from "@/lib/db";
 import { runScrape } from "@/lib/scraper/run";

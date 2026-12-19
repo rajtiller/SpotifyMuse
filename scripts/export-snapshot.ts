@@ -1,4 +1,5 @@
 /** Write the current database to prisma/seed/snapshot.json.gz (used by `npm run db:seed` on fresh installs). */
+import "./load-env";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";

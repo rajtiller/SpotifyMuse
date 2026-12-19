@@ -5,6 +5,7 @@
  *    import it — this works offline.
  * 2. Then scrape kworb.net live for the freshest data (skip with --offline).
  */
+import "./load-env";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";

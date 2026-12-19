@@ -1,4 +1,5 @@
 /** Ask questions from the terminal: npm run ask -- "Who has the most monthly listeners?" (no args: the example questions). */
+import "./load-env";
 import { prisma } from "@/lib/db";
 import { ask } from "@/lib/query";
 const qs = process.argv.slice(2).length ? process.argv.slice(2) : [

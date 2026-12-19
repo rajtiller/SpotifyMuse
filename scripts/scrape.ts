@@ -5,6 +5,7 @@
  *   npm run scrape -- --only songs,chart:global
  *   npm run scrape -- --force            # ignore the 30-minute HTML cache
  */
+import "./load-env";
 import { prisma } from "@/lib/db";
 import { runScrape } from "@/lib/scraper/run";
 
