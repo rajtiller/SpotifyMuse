@@ -1,6 +1,6 @@
 /**
  * Long-running daily refresh worker for self-hosted deployments.
- * (On Vercel, use the cron in vercel.json instead.)
+ * (When hosting on Netlify or Vercel, the GitHub Action in .github/workflows/refresh.yml does this instead.)
  *
  *   npm run scheduler            # REFRESH_CRON, default "20 14 * * *" (UTC)
  */

@@ -37,7 +37,7 @@ SpotifyMuse never makes numbers up. A parser (a free built-in rule-based parser,
 
 ## Quick start
 
-Requires Node.js 20+ (22 recommended).
+Requires Node.js 20+ (22 recommended) and a Postgres database. The free tier of [Neon](https://neon.tech) works well; a local Postgres works too.
 
 ```bash
 git clone https://github.com/rajtiller/SpotifyMuse.git
@@ -55,6 +55,8 @@ npm install
 cp .env.example .env
 ```
 
+Then put your database's connection strings in `.env` as `DATABASE_URL` (pooled) and `DIRECT_URL` (direct). With a local Postgres, use the same URL for both.
+
 ```bash
 npm run setup
 ```
@@ -65,7 +67,7 @@ npm run dev
 
 Open http://localhost:3000.
 
-`npm run setup` creates the SQLite database, imports the bundled snapshot (`prisma/seed/snapshot.json.gz`, so the app works on first run even offline), and then scrapes kworb.net live for the freshest data (about 2 minutes, since requests are spaced 1.5 s apart). Use `npx tsx scripts/seed.ts --offline` to skip the live scrape.
+`npm run setup` creates the tables, imports the bundled snapshot (`prisma/seed/snapshot.json.gz`, so the app works on first run even offline), and then scrapes kworb.net live for the freshest data (about 2 minutes, since requests are spaced 1.5 s apart). Use `npx tsx scripts/seed.ts --offline` to skip the live scrape.
 
 ### Optional: Claude for question parsing
 
@@ -97,12 +99,15 @@ Markets default to global plus `us, gb, ca, au, de, fr, es, it, br, mx, jp, in, 
 
 - `npm run scrape`: scrape everything now (`-- --only songs,chart:global` for a subset, `-- --force` to bypass the 30-minute HTML cache).
 - `npm run scheduler`: a long-running worker for self-hosting that scrapes daily at `REFRESH_CRON` (default `20 14 * * *` UTC, after kworb's daily update). Add `-- --now` to also run immediately.
-- **Vercel**: `vercel.json` schedules `GET /api/cron/refresh` daily; Vercel sends `Authorization: Bearer $CRON_SECRET`.
+- **GitHub Actions**: `.github/workflows/refresh.yml` scrapes daily at 14:20 UTC on GitHub's free runners and writes straight to the database, whichever host serves the site. It needs the repository secrets `DATABASE_URL` and `DIRECT_URL`; the Actions tab has a "Run workflow" button for a refresh on demand.
+- **External scheduler**: `GET /api/cron/refresh` with `Authorization: Bearer $CRON_SECRET` (on serverless hosts, only if functions may run for a few minutes).
 - **Manual / admin**: force a refresh over HTTP.
 
 ```bash
 curl -X POST http://localhost:3000/api/admin/refresh -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" -d '{"only":["songs","chart:global"]}'
 ```
+
+**History.** Daily charts, stream counts and listener counts are kept for `HISTORY_DAYS` (default 45); each day of history takes about 4–5 MB, so this fits Neon's free 0.5 GB. All-time chart totals and the latest values are always kept. Set `HISTORY_DAYS=0` to keep everything.
 
 **Being polite.** The scraper identifies itself with a descriptive User-Agent, waits `SCRAPE_DELAY_MS` (1.5 s) between requests, sends conditional requests (`If-None-Match`/`If-Modified-Since`), retries with backoff, and caches pages on disk under `.cache/`. A full run is 41 requests, once a day.
 
@@ -116,7 +121,7 @@ question ──► parser ──────────────► QueryPla
              output) or rule-based                queries       chart, sources
              parser as fallback                      ▲
                                                      │
-kworb.net ──► scraper (cheerio) ──► store (upserts, snapshots) ──► SQLite / Postgres
+kworb.net ──► scraper (cheerio) ──► store (upserts, snapshots) ──► Postgres
               daily: cron / scheduler / admin endpoint
 ```
 
@@ -184,12 +189,18 @@ Ambiguity is handled by stating the assumption in the answer, for example “"Wh
 
 ## Deployment
 
-- **Vercel**: works as is for the UI and API. Because Vercel's filesystem is ephemeral, use Postgres: change `provider = "sqlite"` to `"postgresql"` in `prisma/schema.prisma`, set `DATABASE_URL`, regenerate migrations (`npx prisma migrate dev`), and set `CRON_SECRET` so the daily cron in `vercel.json` can refresh the data.
+Every setup below uses a hosted Postgres (for example Neon) and the GitHub Action for the daily refresh.
+
+1. **Database**: create a Neon project and copy two connection strings: pooled (`DATABASE_URL`) and direct (`DIRECT_URL`).
+2. **Data**: in the GitHub repository, add both as secrets (Settings → Secrets and variables → Actions), then run the "Refresh data" workflow once from the Actions tab. On an empty database it imports the bundled snapshot and then scrapes live.
+3. **Site**:
+   - **Netlify**: import the repository; `netlify.toml` sets the build (migrations run on each deploy). Add the environment variables `DATABASE_URL`, `DIRECT_URL`, `ADMIN_TOKEN` and, optionally, `ANTHROPIC_API_KEY`.
+   - **Vercel**: import the repository and add the same environment variables. No other configuration is needed.
 - **Any Node host**: `npm run build && npm start`, plus `npm run scheduler` as a second process (or a system cron running `npm run scrape`).
 
 ## Configuration
 
-See `.env.example`: `DATABASE_URL`, `ANTHROPIC_API_KEY` (optional), `SPOTIFYMUSE_MODEL`, `ADMIN_TOKEN`, `CRON_SECRET`, `SCRAPE_COUNTRIES`, `SCRAPE_TOTALS_COUNTRIES`, `SCRAPE_DELAY_MS`, `REFRESH_CRON`, `RATE_LIMIT_PER_MINUTE`, `LOG_LEVEL`.
+See `.env.example`: `DATABASE_URL`, `DIRECT_URL`, `HISTORY_DAYS`, `ANTHROPIC_API_KEY` (optional), `SPOTIFYMUSE_MODEL`, `ADMIN_TOKEN`, `CRON_SECRET`, `SCRAPE_COUNTRIES`, `SCRAPE_TOTALS_COUNTRIES`, `SCRAPE_DELAY_MS`, `REFRESH_CRON`, `RATE_LIMIT_PER_MINUTE`, `LOG_LEVEL`.
 
 ## Development
 

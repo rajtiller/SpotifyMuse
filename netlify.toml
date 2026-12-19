@@ -1,0 +1,5 @@
+# Netlify builds Next.js apps with its own adapter; nothing else is needed.
+# Migrations run on every deploy so the database schema always matches the code.
+[build]
+  command = "npx prisma migrate deploy && npm run build"
+  publish = ".next"

@@ -5,16 +5,22 @@
 // engine can answer trend and history questions once several days are scraped.
 //
 // Stream counts are stored as Float (IEEE double): exact for integers up to
-// 2^53, comfortably above any Spotify stream count, and portable across SQLite
-// and Postgres without BigInt serialisation issues.
+// 2^53, comfortably above any Spotify stream count, and free of
+// BigInt serialisation issues.
 
 generator client {
   provider = "prisma-client-js"
+  // "native" for your machine; rhel-openssl-3.0.x for Netlify / Vercel functions.
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
 }
 
+// Postgres (Neon's free tier works well). DATABASE_URL is the pooled connection
+// the app uses; DIRECT_URL is the direct one that migrations need. Without a
+// pooler, set both to the same URL.
 datasource db {
-  provider = "sqlite"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 model Artist {

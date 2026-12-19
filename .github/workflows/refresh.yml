@@ -1,0 +1,31 @@
+# Daily data refresh: scrapes kworb.net and writes to the database.
+# Runs on GitHub's free runners, so it works with any host (Netlify, Vercel, ...).
+# Needs two repository secrets: DATABASE_URL and DIRECT_URL (see .env.example).
+# The first run on an empty database also imports the bundled snapshot.
+name: Refresh data
+
+on:
+  schedule:
+    - cron: "20 14 * * *" # every day at 14:20 UTC, after kworb.net updates
+  workflow_dispatch: # adds a "Run workflow" button on the Actions tab
+
+concurrency:
+  group: refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DIRECT_URL: ${{ secrets.DIRECT_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx prisma migrate deploy
+      - run: npx tsx scripts/seed.ts

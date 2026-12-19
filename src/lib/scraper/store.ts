@@ -5,14 +5,26 @@ import type { Credit, Parsed } from "./sources";
 
 type Op = Prisma.PrismaPromise<unknown>;
 
-/** Runs Prisma operations in batched transactions (keeps SQLite fast and Postgres round-trips low). */
+/** Runs Prisma operations in batched transactions (keeps database round-trips low). */
 async function runBatched(db: PrismaClient, ops: Op[], size = 400) {
   for (let i = 0; i < ops.length; i += size) {
     await db.$transaction(ops.slice(i, i + size));
   }
 }
 
-/** Collects artist / track upserts once per scrape run, so shared entities are written only once. */
+/** Splits a list into slices of at most `size` items (keeps queries under parameter limits). */
+function chunks<T>(items: T[], size = 1000): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+/**
+ * Collects artist / track writes once per scrape run, so shared entities are
+ * written only once. New rows are bulk-inserted and only rows whose names
+ * changed are updated: a totals page lists ~12,000 tracks that are almost all
+ * known already, and one upsert per row is slow over a network connection.
+ */
 export class EntityWriter {
   private artists = new Map<string, string>();
   private tracks = new Map<string, Credit>();
@@ -27,37 +39,80 @@ export class EntityWriter {
   }
 
   async flush(db: PrismaClient) {
-    const ops: Op[] = [];
-    for (const [id, name] of this.artists) {
-      ops.push(
-        db.artist.upsert({
-          where: { id },
-          create: { id, name, nameKey: nameKey(name) },
-          update: { name, nameKey: nameKey(name) },
-        }),
-      );
+    // Artists
+    const artistIds = [...this.artists.keys()];
+    const knownArtists = new Map<string, string>();
+    for (const ids of chunks(artistIds)) {
+      for (const a of await db.artist.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })) {
+        knownArtists.set(a.id, a.name);
+      }
     }
-    await runBatched(db, ops);
-    const trackOps: Op[] = [];
-    for (const c of this.tracks.values()) {
-      trackOps.push(
-        db.track.upsert({
-          where: { id: c.trackId },
-          create: { id: c.trackId, title: c.title, titleKey: nameKey(c.title), artistName: c.artistName },
-          update: { title: c.title, titleKey: nameKey(c.title), artistName: c.artistName },
+    const newArtists = artistIds
+      .filter((id) => !knownArtists.has(id))
+      .map((id) => ({ id, name: this.artists.get(id)!, nameKey: nameKey(this.artists.get(id)!) }));
+    for (const data of chunks(newArtists)) await db.artist.createMany({ data, skipDuplicates: true });
+    await runBatched(
+      db,
+      artistIds
+        .filter((id) => knownArtists.has(id) && knownArtists.get(id) !== this.artists.get(id))
+        .map((id) => {
+          const name = this.artists.get(id)!;
+          return db.artist.update({ where: { id }, data: { name, nameKey: nameKey(name) } });
         }),
-      );
-      c.artists.forEach((a, position) =>
-        trackOps.push(
-          db.trackArtist.upsert({
-            where: { trackId_artistId: { trackId: c.trackId, artistId: a.id } },
-            create: { trackId: c.trackId, artistId: a.id, position },
-            update: { position },
+    );
+
+    // Tracks
+    const credits = [...this.tracks.values()];
+    const knownTracks = new Map<string, { title: string; artistName: string }>();
+    for (const ids of chunks(credits.map((c) => c.trackId))) {
+      for (const t of await db.track.findMany({ where: { id: { in: ids } }, select: { id: true, title: true, artistName: true } })) {
+        knownTracks.set(t.id, t);
+      }
+    }
+    const newTracks = credits
+      .filter((c) => !knownTracks.has(c.trackId))
+      .map((c) => ({ id: c.trackId, title: c.title, titleKey: nameKey(c.title), artistName: c.artistName }));
+    for (const data of chunks(newTracks)) await db.track.createMany({ data, skipDuplicates: true });
+    await runBatched(
+      db,
+      credits
+        .filter((c) => {
+          const k = knownTracks.get(c.trackId);
+          return k && (k.title !== c.title || k.artistName !== c.artistName);
+        })
+        .map((c) =>
+          db.track.update({
+            where: { id: c.trackId },
+            data: { title: c.title, titleKey: nameKey(c.title), artistName: c.artistName },
           }),
         ),
-      );
+    );
+
+    // Credits (track ↔ artist links)
+    const links = credits.flatMap((c) => c.artists.map((a, position) => ({ trackId: c.trackId, artistId: a.id, position })));
+    const knownLinks = new Map<string, number>();
+    for (const ids of chunks([...new Set(links.map((l) => l.trackId))])) {
+      for (const l of await db.trackArtist.findMany({ where: { trackId: { in: ids } } })) {
+        knownLinks.set(`${l.trackId}|${l.artistId}`, l.position);
+      }
     }
-    await runBatched(db, trackOps);
+    const newLinks = links.filter((l) => !knownLinks.has(`${l.trackId}|${l.artistId}`));
+    for (const data of chunks(newLinks)) await db.trackArtist.createMany({ data, skipDuplicates: true });
+    await runBatched(
+      db,
+      links
+        .filter((l) => {
+          const pos = knownLinks.get(`${l.trackId}|${l.artistId}`);
+          return pos !== undefined && pos !== l.position;
+        })
+        .map((l) =>
+          db.trackArtist.update({
+            where: { trackId_artistId: { trackId: l.trackId, artistId: l.artistId } },
+            data: { position: l.position },
+          }),
+        ),
+    );
+
     this.artists.clear();
     this.tracks.clear();
   }
@@ -147,67 +202,64 @@ export async function storeParsed(db: PrismaClient, p: Parsed): Promise<{ date: 
       const date = p.date ?? (await referenceDate(db));
       await linkSongRows(db, p.rows);
       const seen = new Set<string>();
+      const stats: Prisma.TrackStatCreateManyInput[] = [];
       for (const r of p.rows) {
         if (seen.has(r.trackId)) continue;
         seen.add(r.trackId);
         entities.track(r);
-        const data = { totalStreams: r.totalStreams, dailyStreams: r.dailyStreams };
-        ops.push(
-          db.trackStat.upsert({
-            where: { trackId_date: { trackId: r.trackId, date } },
-            create: { trackId: r.trackId, date, ...data },
-            update: data,
-          }),
-        );
+        stats.push({ trackId: r.trackId, date, totalStreams: r.totalStreams, dailyStreams: r.dailyStreams });
       }
       await entities.flush(db);
-      await runBatched(db, ops);
+      await db.$transaction([
+        db.trackStat.deleteMany({ where: { date } }),
+        ...chunks(stats).map((data) => db.trackStat.createMany({ data })),
+      ]);
       return { date, rows: p.rows.length };
     }
     case "artists": {
       const date = p.date ?? (await referenceDate(db));
+      const stats = new Map<string, Prisma.ArtistStatCreateManyInput>();
       for (const r of p.rows) {
         entities.artist(r.artist.id, r.artist.name);
-        const data = {
+        if (stats.has(r.artist.id)) continue;
+        stats.set(r.artist.id, {
+          artistId: r.artist.id,
+          date,
           totalStreams: r.totalStreams,
           dailyStreams: r.dailyStreams,
           leadStreams: r.leadStreams,
           soloStreams: r.soloStreams,
           featureStreams: r.featureStreams,
-        };
-        ops.push(
-          db.artistStat.upsert({
-            where: { artistId_date: { artistId: r.artist.id, date } },
-            create: { artistId: r.artist.id, date, ...data },
-            update: data,
-          }),
-        );
+        });
       }
       await entities.flush(db);
-      await runBatched(db, ops);
+      await db.$transaction([
+        db.artistStat.deleteMany({ where: { date } }),
+        ...chunks([...stats.values()]).map((data) => db.artistStat.createMany({ data })),
+      ]);
       return { date, rows: p.rows.length };
     }
     case "listeners": {
       const date = p.date ?? (await referenceDate(db));
+      const stats = new Map<string, Prisma.ListenerStatCreateManyInput>();
       for (const r of p.rows) {
         entities.artist(r.artist.id, r.artist.name);
-        const data = {
+        if (stats.has(r.artist.id)) continue;
+        stats.set(r.artist.id, {
+          artistId: r.artist.id,
+          date,
           rank: r.rank,
           listeners: r.listeners,
           dailyChange: r.dailyChange,
           peakRank: r.peakRank,
           peakListeners: r.peakListeners,
-        };
-        ops.push(
-          db.listenerStat.upsert({
-            where: { artistId_date: { artistId: r.artist.id, date } },
-            create: { artistId: r.artist.id, date, ...data },
-            update: data,
-          }),
-        );
+        });
       }
       await entities.flush(db);
-      await runBatched(db, ops);
+      await db.$transaction([
+        db.listenerStat.deleteMany({ where: { date } }),
+        ...chunks([...stats.values()]).map((data) => db.listenerStat.createMany({ data })),
+      ]);
       return { date, rows: p.rows.length };
     }
     case "chart": {
@@ -219,32 +271,30 @@ export async function storeParsed(db: PrismaClient, p: Parsed): Promise<{ date: 
       ops.push(db.chartEntry.deleteMany({ where: { country, chartType, chartDate: date } }));
       // A track can (rarely) appear twice on one page; keep its best position.
       const seen = new Set<string>();
+      const entries: Prisma.ChartEntryCreateManyInput[] = [];
       for (const r of p.rows) {
         if (seen.has(r.trackId)) continue;
         seen.add(r.trackId);
-        ops.push(
-          db.chartEntry.create({
-            data: {
-              country,
-              chartType,
-              chartDate: date,
-              position: r.position,
-              positionChange: r.positionChange,
-              trackId: r.trackId,
-              artistName: r.artistName,
-              title: r.title,
-              chartRuns: r.chartRuns,
-              peak: r.peak,
-              timesAtPeak: r.timesAtPeak,
-              streams: r.streams,
-              streamsChange: r.streamsChange,
-              sevenDay: r.sevenDay,
-              sevenDayChange: r.sevenDayChange,
-              totalStreams: r.totalStreams,
-            },
-          }),
-        );
+        entries.push({
+          country,
+          chartType,
+          chartDate: date,
+          position: r.position,
+          positionChange: r.positionChange,
+          trackId: r.trackId,
+          artistName: r.artistName,
+          title: r.title,
+          chartRuns: r.chartRuns,
+          peak: r.peak,
+          timesAtPeak: r.timesAtPeak,
+          streams: r.streams,
+          streamsChange: r.streamsChange,
+          sevenDay: r.sevenDay,
+          sevenDayChange: r.sevenDayChange,
+          totalStreams: r.totalStreams,
+        });
       }
+      ops.push(db.chartEntry.createMany({ data: entries }));
       // One transaction so readers never see a half-written chart.
       await db.$transaction(ops);
       return { date, rows: p.rows.length };
@@ -254,8 +304,14 @@ export async function storeParsed(db: PrismaClient, p: Parsed): Promise<{ date: 
       const { country, chartType } = p;
       for (const r of p.rows) entities.track(r);
       await entities.flush(db);
+      // The page lists every track that ever charted, so it replaces the stored set.
+      const totals = new Map<string, Prisma.ChartTotalCreateManyInput>();
       for (const r of p.rows) {
-        const data = {
+        if (totals.has(r.trackId)) continue;
+        totals.set(r.trackId, {
+          country,
+          chartType,
+          trackId: r.trackId,
           date,
           artistName: r.artistName,
           title: r.title,
@@ -265,18 +321,37 @@ export async function storeParsed(db: PrismaClient, p: Parsed): Promise<{ date: 
           timesAtPeak: r.timesAtPeak,
           peakStreams: r.peakStreams,
           totalStreams: r.totalStreams,
-        };
-        ops.push(
-          db.chartTotal.upsert({
-            where: { country_chartType_trackId: { country, chartType, trackId: r.trackId } },
-            create: { country, chartType, trackId: r.trackId, ...data },
-            update: data,
-          }),
-        );
+        });
       }
-      await runBatched(db, ops);
+      await db.$transaction([
+        db.chartTotal.deleteMany({ where: { country, chartType } }),
+        ...chunks([...totals.values()]).map((data) => db.chartTotal.createMany({ data })),
+      ]);
       return { date, rows: p.rows.length };
     }
   }
 }
 
+
+/**
+ * Deletes dated history older than HISTORY_DAYS (default 45; 0 keeps everything),
+ * measured from the newest data date. Each day of history takes ~4-5 MB, so this
+ * keeps a free-tier database (e.g. Neon's 0.5 GB) from filling up. Latest values
+ * and all-time chart totals are never removed. Returns the number of rows deleted.
+ */
+export async function pruneHistory(db: PrismaClient): Promise<number> {
+  const days = Number(process.env.HISTORY_DAYS ?? 45);
+  if (!Number.isFinite(days) || days <= 0) return 0;
+  const latest = await referenceDate(db);
+  const cutoff = new Date(`${latest}T00:00:00Z`);
+  cutoff.setUTCDate(cutoff.getUTCDate() - days);
+  const before = cutoff.toISOString().slice(0, 10);
+  const results = await db.$transaction([
+    db.chartEntry.deleteMany({ where: { chartDate: { lt: before } } }),
+    db.trackStat.deleteMany({ where: { date: { lt: before } } }),
+    db.artistStat.deleteMany({ where: { date: { lt: before } } }),
+    db.listenerStat.deleteMany({ where: { date: { lt: before } } }),
+    db.scrapeRun.deleteMany({ where: { startedAt: { lt: cutoff } } }),
+  ]);
+  return results.reduce((n, r) => n + r.count, 0);
+}
