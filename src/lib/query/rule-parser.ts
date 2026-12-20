@@ -11,6 +11,58 @@ const WORD_NUMBERS: Record<string, number> = {
   fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50, hundred: 100,
 };
 
+
+const DECADE_WORDS: Record<string, number> = {
+  fifties: 1950, sixties: 1960, seventies: 1970, eighties: 1980, nineties: 1990,
+};
+
+/**
+ * Release years in a question: "from 2016", "released in 2016", "80s songs",
+ * "the 1990s", "before 1980", "since 2020", "this year".
+ */
+export function detectRelease(original: string, now = new Date()): { from: number; to: number | null } | { from: number | null; to: number } | null {
+  const q = original.toLowerCase().replace(/\b\d{4}-\d{2}-\d{2}\b/g, " ");
+  const year = now.getUTCFullYear();
+  const decade = q.match(/\b(?:the\s+)?(?:(19|20)?([5-9]0|00|10|20))'?s\b|\b'([5-9]0)s\b/);
+  const word = q.match(/\b(fifties|sixties|seventies|eighties|nineties)\b/);
+  if (word) {
+    const d = DECADE_WORDS[word[1]];
+    return { from: d, to: d + 9 };
+  }
+  if (decade) {
+    const two = decade[2] ?? decade[3];
+    const century = decade[1] ?? (Number(two) >= 50 ? "19" : "20");
+    const d = Number(`${century}${two}`);
+    if (d >= 1950 && d <= year) return { from: d, to: d + 9 };
+  }
+  const yr = (v: string) => {
+    const n = Number(v);
+    return n >= 1900 && n <= year ? n : null;
+  };
+  let m = q.match(/\b(?:before|prior to|pre[- ]?)\s*(\d{4})\b/);
+  if (m && yr(m[1])) return { from: null, to: yr(m[1])! - 1 };
+  m = q.match(/\b(?:after)\s+(\d{4})\b/);
+  if (m && yr(m[1])) return { from: yr(m[1])! + 1, to: null };
+  m = q.match(/\b(?:since|from)\s+(\d{4})\s+(?:on(?:wards?)?|or later)\b|\bsince\s+(\d{4})\b/);
+  if (m && yr(m[1] ?? m[2])) return { from: yr(m[1] ?? m[2])!, to: null };
+  m = q.match(/\b(?:between|from)\s+(\d{4})\s+(?:and|to|-|–)\s+(\d{4})\b/);
+  if (m && yr(m[1]) && yr(m[2])) return { from: yr(m[1])!, to: yr(m[2])! };
+  if (/\b(released|came out|dropped)\s+this year\b|\bthis year'?s\b|\bsongs? (?:of|from) this year\b/.test(q)) return { from: year, to: year };
+  if (/\b(released|came out|dropped)\s+last year\b|\blast year'?s\b|\bsongs? (?:of|from) last year\b/.test(q)) return { from: year - 1, to: year - 1 };
+  m = q.match(/(?<![\d,.])\b(19[0-9]\d|20\d\d)\b(?![\d,.])/);
+  if (m && yr(m[1]) && !/\b(over|above|more than|at least|under|below|than)\s+\d{4}\b/.test(q)) return { from: yr(m[1])!, to: yr(m[1])! };
+  return null;
+}
+
+/** "over a billion", "more than 2.5 billion", "past 500M" → a minimum stream count. */
+function detectMinStreams(q: string): number | null {
+  const m = q.match(/\b(?:over|above|more than|at least|past|passed|surpassed|crossed|beyond)\s+(a|one|two|three|four|five|ten|[\d.,]+)\s*(billion|bn|b|million|m)\b/);
+  if (!m) return null;
+  const n = WORD_NUMBERS[m[1]] ?? (m[1] === "a" ? 1 : Number(m[1].replace(/,/g, "")));
+  if (!Number.isFinite(n)) return null;
+  return n * (/^b/.test(m[2]) ? 1e9 : 1e6);
+}
+
 interface Detected {
   country: string | null;
   chartType: "daily" | "weekly" | null;
@@ -101,6 +153,8 @@ function filterArtist(q: string): string | null {
   if (!m) return null;
   const name = cleanEntity(m[1]);
   if (/^(daily|total|monthly|all[- ]time|streams?|listeners|the most)\b/i.test(name)) return null;
+  // "songs from 2016", "songs from the 80s" are release years, not artists.
+  if (/^(?:the\s+)?(?:\d{4}|'?\d0'?s|\d{4}s|this year|last year|(?:fif|six|seven|eigh|nine)ties)\b/i.test(name)) return null;
   return name;
 }
 
@@ -131,6 +185,16 @@ export function parseWithRules(question: string, context: TurnContext[] = []): Q
     if (d.limit) plan.limit = d.limit;
     if (d.window) plan.window = d.window;
     if (d.date) plan.date = d.date;
+    const rel = detectRelease(original);
+    if (rel) {
+      plan.filters = { ...plan.filters, releasedFrom: rel.from, releasedTo: rel.to };
+      if (plan.intent !== "count" && plan.intent !== "top_tracks") {
+        plan.intent = "top_tracks";
+        plan.entityType = "track";
+        if (plan.metric !== "release_year") plan.metric = "total_streams";
+      }
+      return sanitizePlan(plan);
+    }
     if (/\blosers?|drops?|fall(ing|ers)?\b/.test(q)) plan.direction = "losers";
     if (/\bgainers?|ris(ing|ers)|climb/.test(q)) plan.direction = "gainers";
     // Metric switches: "what about monthly listeners?", "and daily streams?"
@@ -185,6 +249,54 @@ export function parseWithRules(question: string, context: TurnContext[] = []): Q
     plan.intent = "unsupported";
     plan.clarification =
       "SpotifyMuse only knows Spotify streaming numbers from kworb.net — streams, charts and monthly listeners.";
+    return sanitizePlan(plan);
+  }
+
+  // --- Release dates ---------------------------------------------------------------
+  const rel = detectRelease(original);
+  const whenReleased =
+    original.match(/^(?:when|what year)\s+(?:was|were|did|is)\s+(.+?)\s+(?:released|come out|came out|out|drop(?:ped)?)\??$/i) ??
+    original.match(/^(?:what is|what's|whats)?\s*(?:the\s+)?release (?:date|year) (?:of|for)\s+(.+?)\??$/i);
+  if (whenReleased) {
+    plan.intent = "track_stats";
+    plan.entityType = "track";
+    plan.metric = "release_year";
+    plan.tracks = [splitBy(whenReleased[1].replace(/^(?:the song|song)\s+/i, ""))];
+    return sanitizePlan(plan);
+  }
+
+  // --- Albums --------------------------------------------------------------------
+  if (/\balbums?\b/.test(q) && !/\balbum sales?\b/.test(q)) {
+    plan.intent = "top_albums";
+    plan.entityType = "album";
+    plan.metric = daily ? "daily_streams" : "total_streams";
+    const by =
+      original.match(/\balbums?\s+(?:by|from|of)\s+(.+?)(?=\s+(?:on|in|right|by daily|of all)\b|[?.!]|$)/i) ??
+      original.match(/\b(?:does|did|has)\s+(.+?)\s+(?:have|got)\b/i) ??
+      original.match(/^(?:what (?:is|are)\s+)?(.+?)'s\s+(?:most\s+streamed\s+|biggest\s+|top\s+)?albums?\b/i);
+    if (by) {
+      const name = cleanEntity(by[1].replace(/^(?:what (?:is|are)|which is|the)\s+/i, ""));
+      if (name && !/^(spotify|the most|most streamed)$/i.test(name)) plan.filters.artist = name;
+    }
+    if (/\b(the most streamed album|biggest album|most popular album|number one album|#1 album)\b/.test(q) && !d.limit) plan.singular = true;
+    return sanitizePlan(plan);
+  }
+
+  if (rel) {
+    plan.filters.releasedFrom = rel.from;
+    plan.filters.releasedTo = rel.to;
+  }
+  const minStreams = detectMinStreams(q);
+  const byAge = /\b(oldest|earliest|newest)\b/.test(q);
+  if ((byAge || rel) && !/^how many\b/.test(q) && !/\b(chart|charts|artists?|listeners)\b/.test(q)) {
+    plan.intent = "top_tracks";
+    plan.entityType = "track";
+    plan.metric = byAge ? "release_year" : daily ? "daily_streams" : "total_streams";
+    plan.order = /\bnewest\b/.test(q) ? "desc" : byAge ? "asc" : "desc";
+    if (minStreams != null) plan.filters.minStreams = minStreams;
+    const trailingBy = original.match(/\bby\s+(?!daily|total|streams|all[- ]time|monthly)(.+?)[?.!]*$/i);
+    plan.filters.artist = filterArtist(original) ?? (trailingBy ? cleanEntity(trailingBy[1]) : null);
+    plan.singular = !byAge && plan.singular;
     return sanitizePlan(plan);
   }
 
@@ -262,7 +374,11 @@ export function parseWithRules(question: string, context: TurnContext[] = []): Q
     plan.intent = "count";
     plan.entityType = /\bartists\b/.test(q) ? "artist" : "track";
     const n = q.match(/\b(over|above|more than|at least|under|below|fewer than|less than)\s+([\d.,]+\s*(?:billion|bn|b|million|m|thousand|k)?)/);
-    if (n) {
+    const wordMin = n ? null : detectMinStreams(q);
+    if (wordMin != null) {
+      plan.filters.minStreams = wordMin;
+      plan.metric = daily ? "daily_streams" : "total_streams";
+    } else if (n) {
       const value = parseNumberPhrase(n[2].replace(/,/g, ""));
       if (/under|below|fewer|less/.test(n[1])) plan.filters.maxStreams = value;
       else plan.filters.minStreams = value;

@@ -2,7 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import { logger } from "@/lib/logger";
 import { fetchKworb } from "./http";
 import { buildSources, defaultSourceOptions, type Source } from "./sources";
-import { pruneHistory, reconcileSyntheticTracks, storeParsed } from "./store";
+import { dedupeReleases, pruneHistory, reconcileSyntheticTracks, storeParsed } from "./store";
 
 const log = logger("scraper");
 
@@ -71,6 +71,12 @@ async function doRun(db: PrismaClient, opts: RunOptions): Promise<RunSummary> {
     if (merged) log.info("linked songs to Spotify IDs", { merged });
   } catch (err) {
     log.warn("reconcile failed", { error: (err as Error).message });
+  }
+  try {
+    const dupes = await dedupeReleases(db);
+    if (dupes) log.info("removed duplicate release entries", { rows: dupes });
+  } catch (err) {
+    log.warn("release dedupe failed", { error: (err as Error).message });
   }
   try {
     const pruned = await pruneHistory(db);

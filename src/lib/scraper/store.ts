@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { nameKey } from "@/lib/text";
+import { baseTitleKey, nameKey } from "@/lib/text";
 import { utcDate } from "./parse";
 import type { Credit, Parsed } from "./sources";
 
@@ -176,7 +176,10 @@ export async function reconcileSyntheticTracks(db: PrismaClient): Promise<number
   for (const s of synthetic) {
     const target = byKey.get(creditKey(s.artistName, s.title));
     if (!target) continue;
-    const stats = await db.trackStat.findMany({ where: { trackId: s.id } });
+    const [stats, release] = await Promise.all([
+      db.trackStat.findMany({ where: { trackId: s.id } }),
+      db.songRelease.findUnique({ where: { trackId: s.id } }),
+    ]);
     await db.$transaction([
       ...stats.map((st) =>
         db.trackStat.upsert({
@@ -185,6 +188,15 @@ export async function reconcileSyntheticTracks(db: PrismaClient): Promise<number
           update: {},
         }),
       ),
+      ...(release
+        ? [
+            db.songRelease.upsert({
+              where: { trackId: target },
+              create: { ...release, trackId: target },
+              update: {},
+            }),
+          ]
+        : []),
       db.track.delete({ where: { id: s.id } }),
     ]);
     merged++;
@@ -299,6 +311,35 @@ export async function storeParsed(db: PrismaClient, p: Parsed): Promise<{ date: 
       await db.$transaction(ops);
       return { date, rows: p.rows.length };
     }
+    case "releases": {
+      const date = p.date ?? (await referenceDate(db));
+      const { yearFrom, yearTo } = p;
+      await linkSongRows(db, p.rows);
+      const releases = new Map<string, Prisma.SongReleaseCreateManyInput>();
+      for (const r of p.rows) {
+        if (releases.has(r.trackId)) continue;
+        entities.track(r);
+        releases.set(r.trackId, { trackId: r.trackId, yearFrom, yearTo, date, totalStreams: r.totalStreams, dailyStreams: r.dailyStreams });
+      }
+      await entities.flush(db);
+      // A song is listed under one release period; skipDuplicates guards against kworb listing it twice.
+      await db.$transaction([
+        db.songRelease.deleteMany({ where: { yearFrom, yearTo } }),
+        ...chunks([...releases.values()]).map((data) => db.songRelease.createMany({ data, skipDuplicates: true })),
+      ]);
+      return { date, rows: p.rows.length };
+    }
+    case "albums": {
+      const date = p.date ?? (await referenceDate(db));
+      const albums = new Map<string, Prisma.AlbumCreateManyInput>();
+      for (const r of p.rows) {
+        const id = `${nameKey(r.artistName)}|${nameKey(r.title)}`;
+        if (albums.has(id)) continue;
+        albums.set(id, { id, date, ...r });
+      }
+      await db.$transaction([db.album.deleteMany({}), db.album.createMany({ data: [...albums.values()] })]);
+      return { date, rows: p.rows.length };
+    }
     case "chartTotals": {
       const date = p.date ?? utcDate(0);
       const { country, chartType } = p;
@@ -354,4 +395,29 @@ export async function pruneHistory(db: PrismaClient): Promise<number> {
     db.scrapeRun.deleteMany({ where: { startedAt: { lt: cutoff } } }),
   ]);
   return results.reduce((n, r) => n + r.count, 0);
+}
+
+/**
+ * kworb's year lists sometimes file one recording under two years (e.g. a 2021
+ * hit re-dated by a 2026 re-release, credited to a different artist). Rows with
+ * the same base title and exactly the same stream count are the same recording:
+ * keep the earliest release period. Returns the number of rows removed.
+ */
+export async function dedupeReleases(db: PrismaClient): Promise<number> {
+  const rows = await db.songRelease.findMany({
+    select: { trackId: true, yearFrom: true, totalStreams: true, track: { select: { title: true } } },
+  });
+  const groups = new Map<string, typeof rows>();
+  for (const r of rows) {
+    const k = `${baseTitleKey(r.track.title)}|${r.totalStreams}`;
+    groups.set(k, [...(groups.get(k) ?? []), r]);
+  }
+  const remove: string[] = [];
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    g.sort((a, b) => a.yearFrom - b.yearFrom);
+    remove.push(...g.slice(1).filter((r) => r.yearFrom !== g[0].yearFrom).map((r) => r.trackId));
+  }
+  for (const ids of chunks(remove)) await db.songRelease.deleteMany({ where: { trackId: { in: ids } } });
+  return remove.length;
 }

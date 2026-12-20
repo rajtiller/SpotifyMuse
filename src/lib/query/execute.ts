@@ -6,6 +6,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { countryName, marketPhrase } from "@/lib/countries";
 import { fmtCompact, fmtDate, fmtInt, fmtPct, fmtSigned, ordinal } from "@/lib/format";
+import { nameKey } from "@/lib/text";
 import type { QueryPlan } from "./plan";
 import { findArtists, findTracks, type ArtistMatch, type TrackMatch } from "./resolve";
 import type { Answer, Cell, ChartSpec, Column, EntityRef, Source } from "./types";
@@ -26,6 +27,11 @@ const SRC = {
     url: `${KWORB}country/${c}_${t}_totals.html`,
   }),
   track: (id: string): Source => ({ label: "kworb.net — track page", url: `${KWORB}track/${id}.html` }),
+  albums: { label: "kworb.net — Spotify most streamed albums", url: `${KWORB}albums.html` },
+  released: (from: number, to: number): Source => {
+    const slug = from <= 1900 ? "1950" : String(from);
+    return { label: `kworb.net — most streamed songs released ${releaseLabel(from, to)}`, url: `${KWORB}songs_${slug}.html` };
+  },
   artist: (id: string): Source => ({ label: "kworb.net — artist page", url: `${KWORB}artist/${id}_songs.html` }),
 };
 
@@ -145,6 +151,9 @@ const COL = {
 // Intents
 
 async function topTracks(plan: QueryPlan): Promise<Partial_> {
+  if (plan.metric === "release_year" || plan.filters.releasedFrom != null || plan.filters.releasedTo != null) {
+    return topTracksByRelease(plan);
+  }
   const out = base();
   const metric = plan.metric === "daily_streams" ? "daily_streams" : "total_streams";
 
@@ -489,6 +498,11 @@ async function trackStats(plan: QueryPlan): Promise<Partial_> {
       s += stat.rank === 1 ? ". It's the most-streamed song of all time" : `. It's the ${ordinal(stat.rank!)} most-streamed song of all time`;
       if (stat.dailyChange != null && plan.metric === "daily_streams") s += `, and its daily streams changed ${fmtSigned(stat.dailyChange)} from the previous snapshot`;
       sentences.push(s + ".");
+    } else if (stat.release) {
+      sentences.push(
+        `${b(t.title)} by ${t.artistName} has ${b(fmtInt(stat.release.totalStreams))} streams on Spotify (${fmtCompact(stat.release.totalStreams)})${stat.release.dailyStreams != null ? ` and got ${b(fmtInt(stat.release.dailyStreams))} on ${fmtDate(stat.release.date)}` : ""}.`,
+      );
+      out.sources.push(SRC.released(stat.release.yearFrom, stat.release.yearTo));
     } else if (stat.chart) {
       sentences.push(
         `${b(t.title)} by ${t.artistName} isn't in kworb's all-time top songs list yet. On the global daily chart for ${fmtDate(stat.chart.chartDate)} it's ${b(`#${stat.chart.position}`)} with ${b(fmtInt(stat.chart.streams))} streams${stat.chart.totalStreams ? `, and ${b(fmtInt(stat.chart.totalStreams))} streams accumulated while charting` : ""}.`,
@@ -499,6 +513,15 @@ async function trackStats(plan: QueryPlan): Promise<Partial_> {
       );
     } else {
       sentences.push(`I found ${b(t.title)} by ${t.artistName}, but there are no stream figures stored for it yet.`);
+    }
+    if (stat.release) {
+      const r = stat.release;
+      out.details.push(
+        r.yearFrom === r.yearTo
+          ? `${t.title} was released in ${r.yearFrom}.`
+          : `${t.title} was released ${releasedPhrase(r.yearFrom, r.yearTo)}, according to kworb's era lists.`,
+      );
+      if (stat.total != null) out.sources.push(SRC.released(r.yearFrom, r.yearTo));
     }
     if (stat.chart && stat.total != null) {
       out.details.push(
@@ -513,6 +536,22 @@ async function trackStats(plan: QueryPlan): Promise<Partial_> {
     out.sources.push(SRC.track(t.id));
   }
   out.headline = sentences.join(" ");
+  if (plan.metric === "release_year") {
+    const lead = results.map(({ t, stat }) => {
+      const r = stat.release;
+      if (!r) return `kworb's release-year lists don't include ${b(t.title)} by ${t.artistName} (they cover songs with over 100 million streams), so I can't say when it came out.`;
+      return r.yearFrom === r.yearTo
+        ? `${b(t.title)} by ${t.artistName} was released in ${b(r.yearFrom)}.`
+        : `${b(t.title)} by ${t.artistName} was released ${b(releasedPhrase(r.yearFrom, r.yearTo))} (kworb groups songs from before 2010 by era, not exact year).`;
+    });
+    // Avoid repeating the song's name: "X was released in 2019. It has N streams…"
+    const rest =
+      results.length === 1
+        ? out.headline.replace(`${b(results[0].t.title)} by ${results[0].t.artistName} has`, "It has")
+        : out.headline;
+    out.headline = `${lead.join(" ")} ${rest}`;
+    out.details = out.details.filter((d) => !/ was released /.test(d));
+  }
 
   out.table = {
     columns: [
@@ -523,11 +562,13 @@ async function trackStats(plan: QueryPlan): Promise<Partial_> {
       { key: "chartPos", label: "Global chart", format: "rank", hint: "Position on the latest global daily chart." },
       { key: "days", label: "Days charted", format: "int", hint: "Total days on the global daily chart." },
       { key: "peak", label: "Peak", format: "rank" },
+      { key: "released", label: "Released", format: "text", hint: "From kworb's songs-by-release-year lists (eras before 2010)." },
     ],
     rows: results.map(({ t, stat }) => ({
       track: trackRef(t.id, t.title, t.artistName),
-      total: stat.total,
-      daily: stat.daily,
+      released: stat.release ? releaseLabel(stat.release.yearFrom, stat.release.yearTo) : null,
+      total: stat.total ?? stat.release?.totalStreams ?? null,
+      daily: stat.daily ?? (stat.total == null ? stat.release?.dailyStreams ?? null : null),
       rank: stat.rank,
       chartPos: stat.chart?.position ?? null,
       days: stat.totals?.chartRuns ?? stat.chart?.chartRuns ?? null,
@@ -554,11 +595,12 @@ async function trackStats(plan: QueryPlan): Promise<Partial_> {
 }
 
 async function trackSummary(trackId: string, date: string | null, dates: string[]) {
-  const [stat, history, chartRow, totals] = await Promise.all([
+  const [stat, history, chartRow, totals, release] = await Promise.all([
     date ? prisma.trackStat.findUnique({ where: { trackId_date: { trackId, date } } }) : null,
     prisma.trackStat.findMany({ where: { trackId }, orderBy: { date: "asc" }, take: 400 }),
     prisma.chartEntry.findFirst({ where: { trackId, country: "global", chartType: "daily" }, orderBy: { chartDate: "desc" } }),
     prisma.chartTotal.findUnique({ where: { country_chartType_trackId: { country: "global", chartType: "daily", trackId } } }),
+    prisma.songRelease.findUnique({ where: { trackId } }),
   ]);
   const rank = stat ? (await prisma.trackStat.count({ where: { date: date!, totalStreams: { gt: stat.totalStreams } } })) + 1 : null;
   const prevDate = date ? dates[dates.indexOf(date) + 1] : undefined;
@@ -572,6 +614,7 @@ async function trackSummary(trackId: string, date: string | null, dates: string[
     rank,
     chart: chartRow && chartRow.chartDate === latestChartDate ? chartRow : null,
     totals,
+    release,
     history,
   };
 }
@@ -1092,6 +1135,9 @@ async function history(plan: QueryPlan): Promise<Partial_> {
 async function count(plan: QueryPlan): Promise<Partial_> {
   const out = base();
   const { minStreams, maxStreams } = plan.filters;
+  if (plan.entityType !== "artist" && (plan.filters.releasedFrom != null || plan.filters.releasedTo != null)) {
+    return countByRelease(plan);
+  }
 
   if (minStreams != null || maxStreams != null) {
     const range = { ...(minStreams != null ? { gte: minStreams } : {}), ...(maxStreams != null ? { lte: maxStreams } : {}) };
@@ -1164,6 +1210,283 @@ async function count(plan: QueryPlan): Promise<Partial_> {
   return clarify(out, "What should I count? For example: “How many songs have over 3 billion streams?”");
 }
 
+
+// ---------------------------------------------------------------------------
+// Release years (kworb's songs_<year>.html lists) and albums
+
+/** "2016", "the 1980s", "before 1960" or "2005–2009" for a stored release period. */
+export function releaseLabel(from: number, to: number): string {
+  if (from === to) return String(from);
+  if (from <= 1900) return `before ${to + 1}`;
+  if (from % 10 === 0 && to === from + 9) return `the ${from}s`;
+  return `${from}–${to}`;
+}
+
+/** "in 2016", "in the 1980s", "before 1960", "between 2005 and 2009". */
+function releasedPhrase(from: number, to: number): string {
+  if (from === to || (from % 10 === 0 && to === from + 9)) return `in ${releaseLabel(from, to)}`;
+  if (from <= 1900) return releaseLabel(from, to);
+  return `between ${from} and ${to}`;
+}
+
+/** "from 2016", "from the 1980s", "from 2015 or later" for a requested range. */
+function rangePhrase(from: number | null, to: number | null): string {
+  if (from != null && to != null) {
+    if (from === to) return `from ${from}`;
+    if (from % 10 === 0 && to === from + 9) return `from the ${from}s`;
+    return `released ${from}–${to}`;
+  }
+  if (from != null) return `released in ${from} or later`;
+  if (to != null) return `released in ${to} or earlier`;
+  return "";
+}
+
+const RELEASE_FOOTNOTE =
+  "Release years come from kworb's “most streamed songs released in…” lists, which include songs with over 100 million streams (up to 1,000 per year). Before 2010 kworb groups songs by era (e.g. the 1980s, 2005–2009), so songs within an era aren't ordered by exact date.";
+
+async function releaseDate(): Promise<string | null> {
+  const agg = await prisma.songRelease.aggregate({ _max: { date: true } });
+  return agg._max.date ?? null;
+}
+
+/** Shared filters for the release tables: period overlap, stream range and artist. */
+async function releaseWhere(plan: QueryPlan, out: Partial_): Promise<{ where: Prisma.SongReleaseWhereInput; artist: ArtistMatch | null } | Partial_> {
+  const { releasedFrom: from, releasedTo: to, minStreams, maxStreams } = plan.filters;
+  const where: Prisma.SongReleaseWhereInput = {};
+  // A stored era overlaps the requested years (e.g. "1985" matches the 1980s list).
+  if (from != null) where.yearTo = { gte: from };
+  if (to != null) where.yearFrom = { lte: to };
+  const field = plan.metric === "daily_streams" ? "dailyStreams" : "totalStreams";
+  if (minStreams != null || maxStreams != null) {
+    where[field] = { ...(minStreams != null ? { gte: minStreams } : {}), ...(maxStreams != null ? { lte: maxStreams } : {}) };
+  }
+  let artist: ArtistMatch | null = null;
+  if (plan.filters.artist) {
+    artist = await resolveArtist(plan.filters.artist, out);
+    if (!artist) return notFound(out, `I couldn't find an artist called “${plan.filters.artist}” in the data.`);
+    where.trackId = { in: await artistTrackIds(artist.id) };
+  }
+  // Note when a requested year falls inside an era list.
+  const eras = await prisma.songRelease.findMany({
+    where: { ...(from != null ? { yearTo: { gte: from } } : {}), ...(to != null ? { yearFrom: { lte: to } } : {}), NOT: { yearFrom: { equals: prisma.songRelease.fields.yearTo } } },
+    distinct: ["yearFrom", "yearTo"],
+    select: { yearFrom: true, yearTo: true },
+  });
+  const partial = eras.filter((e) => (from != null && e.yearFrom < from) || (to != null && e.yearTo > to));
+  if ((from != null || to != null) && partial.length) {
+    out.assumptions.push(
+      `kworb lists songs from before 2010 by era, so this includes every song from ${partial.map((e) => releaseLabel(e.yearFrom, e.yearTo)).join(", ")}.`,
+    );
+  }
+  return { where, artist };
+}
+
+async function topTracksByRelease(plan: QueryPlan): Promise<Partial_> {
+  const out = base();
+  const date = await releaseDate();
+  if (!date) return noData(out, "kworb's release-year lists");
+  out.asOf = date;
+  const w = await releaseWhere(plan, out);
+  if ("status" in w) return w;
+  const { where, artist } = w;
+  const { releasedFrom: from, releasedTo: to, minStreams } = plan.filters;
+
+  const byAge = plan.metric === "release_year";
+  const field = plan.metric === "daily_streams" ? "dailyStreams" : "totalStreams";
+  const orderBy: Prisma.SongReleaseOrderByWithRelationInput[] = byAge
+    ? [{ yearTo: plan.order }, { yearFrom: plan.order }, { totalStreams: "desc" }]
+    : field === "dailyStreams"
+      ? [{ dailyStreams: { sort: plan.order, nulls: "last" } }]
+      : [{ totalStreams: plan.order }];
+  const [rows, total] = await Promise.all([
+    prisma.songRelease.findMany({ where, orderBy, take: plan.limit, include: { track: true } }),
+    prisma.songRelease.count({ where }),
+  ]);
+  if (!rows.length) {
+    return notFound(
+      out,
+      `No songs ${[rangePhrase(from, to), minStreams != null ? `with over ${fmtCompact(minStreams)} streams` : "", artist ? `by ${artist.name}` : ""].filter(Boolean).join(" ")} are in kworb's release-year lists.`,
+    );
+  }
+
+  const top = rows[0];
+  const label = (r: (typeof rows)[number]) => releaseLabel(r.yearFrom, r.yearTo);
+  const scope = [
+    minStreams != null ? `with over ${fmtCompact(minStreams)} streams` : "",
+    rangePhrase(from, to),
+    artist ? `by ${artist.name}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  if (byAge) {
+    const oldest = plan.order === "asc";
+    const sameEra = rows.filter((r) => r.yearFrom === top.yearFrom && r.yearTo === top.yearTo).length;
+    out.headline =
+      `The ${oldest ? "oldest" : "newest"} songs on Spotify${scope ? ` ${scope}` : ""} are from ${b(label(top))}` +
+      (sameEra > 1 && top.yearFrom !== top.yearTo
+        ? `, led by ${b(top.track.title)} by ${top.track.artistName} with ${b(fmtInt(top.totalStreams))} streams.`
+        : `: ${b(top.track.title)} by ${top.track.artistName}, with ${b(fmtInt(top.totalStreams))} streams.`);
+    if (top.yearFrom !== top.yearTo) {
+      out.details.push(`kworb groups songs released ${label(top)} together, so they're listed by streams rather than exact release date.`);
+    }
+  } else if (plan.singular) {
+    out.headline = `The most-streamed song${scope ? ` ${scope}` : ""} is ${b(top.track.title)} by ${top.track.artistName} (released ${label(top)}), with ${b(fmtInt(top.totalStreams))} streams on Spotify.`;
+  } else {
+    const what = field === "dailyStreams" ? "daily streams" : "all-time streams";
+    const others = [minStreams != null ? `with over ${fmtCompact(minStreams)} streams` : "", rangePhrase(from, to)].filter(Boolean).join(" ");
+    out.headline = artist
+      ? `${artist.name}'s top ${rows.length} songs${others ? ` ${others}` : ""}, ranked by ${what}. ${b(top.track.title)} leads with ${b(fmtInt(field === "dailyStreams" ? top.dailyStreams : top.totalStreams))}.`
+      : `The top ${rows.length} songs${scope ? ` ${scope}` : ""} by ${what}. ${b(top.track.title)} by ${top.track.artistName} leads with ${b(fmtInt(field === "dailyStreams" ? top.dailyStreams : top.totalStreams))}.`;
+  }
+  if (total > rows.length) out.details.push(`${fmtInt(total)} songs match in total; showing ${rows.length}.`);
+
+  out.table = {
+    columns: [
+      COL.rank("#"),
+      COL.track(),
+      { key: "released", label: "Released", format: "text", hint: "Release year (or era before 2010) from kworb's songs-by-year lists." },
+      COL.total(date),
+      COL.daily(date),
+    ],
+    rows: rows.map((r, i) => ({
+      rank: i + 1,
+      track: trackRef(r.trackId, r.track.title, r.track.artistName),
+      released: label(r),
+      total: r.totalStreams,
+      daily: r.dailyStreams,
+    })),
+  };
+  out.chart = barChart(
+    field === "dailyStreams" && !byAge ? "Daily streams" : "All-time streams",
+    rows.slice(0, 15).map((r) => ({ name: r.track.title, value: field === "dailyStreams" && !byAge ? r.dailyStreams : r.totalStreams })),
+  );
+  out.sources = dedupeSources(rows.map((r) => SRC.released(r.yearFrom, r.yearTo))).slice(0, 4);
+  out.footnotes.push(RELEASE_FOOTNOTE);
+  const year = from ?? to ?? top.yearTo;
+  out.suggestions = [
+    `How many songs from ${year} have over 1 billion streams?`,
+    byAge ? `Most streamed songs from the 1980s` : `What are the oldest songs with over 1 billion streams?`,
+    `When was ${top.track.title} released?`,
+  ];
+  return out;
+}
+
+async function countByRelease(plan: QueryPlan): Promise<Partial_> {
+  const out = base();
+  const date = await releaseDate();
+  if (!date) return noData(out, "kworb's release-year lists");
+  out.asOf = date;
+  const w = await releaseWhere(plan, out);
+  if ("status" in w) return w;
+  const { where, artist } = w;
+  const { releasedFrom: from, releasedTo: to, minStreams, maxStreams } = plan.filters;
+  const field = plan.metric === "daily_streams" ? "dailyStreams" : "totalStreams";
+  const [n, rows] = await Promise.all([
+    prisma.songRelease.count({ where }),
+    prisma.songRelease.findMany({ where, orderBy: { [field]: "desc" }, take: plan.limit, include: { track: true } }),
+  ]);
+  const threshold = [
+    minStreams != null ? `over ${fmtCompact(minStreams)}` : "",
+    maxStreams != null ? `under ${fmtCompact(maxStreams)}` : "",
+  ]
+    .filter(Boolean)
+    .join(" and ");
+  out.headline = `${b(fmtInt(n))} ${n === 1 ? "song" : "songs"} ${rangePhrase(from, to)}${artist ? ` by ${artist.name}` : ""} ${n === 1 ? "has" : "have"} ${threshold ? `${threshold} ${field === "dailyStreams" ? "daily" : "total"} streams` : "over 100M streams"} on Spotify, according to kworb (${fmtDate(date)}).`;
+  if (rows.length) {
+    out.table = {
+      columns: [COL.rank("#"), COL.track(), { key: "released", label: "Released", format: "text" }, COL.total(date), COL.daily(date)],
+      rows: rows.map((r, i) => ({
+        rank: i + 1,
+        track: trackRef(r.trackId, r.track.title, r.track.artistName),
+        released: releaseLabel(r.yearFrom, r.yearTo),
+        total: r.totalStreams,
+        daily: r.dailyStreams,
+      })),
+    };
+    if (n > rows.length) out.details.push(`Showing the top ${rows.length} of ${fmtInt(n)}.`);
+  }
+  // Each year list stops at 1,000 songs, so a count over a full list may be a lower bound.
+  if (minStreams == null || minStreams < 3e8) {
+    const periods = await prisma.songRelease.groupBy({ by: ["yearFrom", "yearTo"], where, _count: true });
+    const sizes = await Promise.all(
+      periods.map((p) => prisma.songRelease.count({ where: { yearFrom: p.yearFrom, yearTo: p.yearTo } })),
+    );
+    if (sizes.some((n) => n >= 1000)) {
+      out.footnotes.push("kworb lists at most 1,000 songs per year, so counts with low thresholds can be a lower bound.");
+    }
+  }
+  out.sources = dedupeSources(rows.map((r) => SRC.released(r.yearFrom, r.yearTo))).slice(0, 4);
+  out.footnotes.push(RELEASE_FOOTNOTE);
+  out.suggestions = [
+    `Most streamed songs ${rangePhrase(from, to) || "from 2016"}`,
+    "What are the oldest songs with over 1 billion streams?",
+    "What are the most streamed albums on Spotify?",
+  ];
+  return out;
+}
+
+async function topAlbums(plan: QueryPlan): Promise<Partial_> {
+  const out = base();
+  const agg = await prisma.album.aggregate({ _max: { date: true } });
+  const date = agg._max.date;
+  if (!date) return noData(out, "kworb's album list");
+  out.asOf = date;
+  out.sources.push(SRC.albums);
+  const daily = plan.metric === "daily_streams";
+  const field = daily ? "dailyStreams" : "totalStreams";
+  let rows = await prisma.album.findMany({
+    orderBy: field === "dailyStreams" ? { dailyStreams: { sort: plan.order, nulls: "last" } } : { totalStreams: plan.order },
+  });
+  let artistName: string | null = null;
+  if (plan.filters.artist || plan.artists.length) {
+    const wanted = plan.filters.artist ?? plan.artists[0];
+    const a = await resolveArtist(wanted, out);
+    artistName = a?.name ?? wanted;
+    const key = nameKey(artistName);
+    rows = rows.filter((r) => (a && r.artistId === a.id) || nameKey(r.artistName) === key);
+    if (!rows.length) {
+      return notFound(out, `None of ${artistName}'s albums are in kworb's top 200 most-streamed albums.`);
+    }
+  }
+  const shown = rows.slice(0, plan.limit);
+  const top = shown[0];
+  const value = (r: (typeof rows)[number]) => (daily ? r.dailyStreams : r.totalStreams);
+  if (artistName) {
+    out.headline =
+      shown.length === 1 || plan.singular
+        ? `${artistName}'s most-streamed album on Spotify is ${b(top.title)}, with ${b(fmtInt(top.totalStreams))} streams across its tracks.`
+        : `${artistName} has ${b(rows.length)} ${rows.length === 1 ? "album" : "albums"} in kworb's top 200. ${b(top.title)} leads with ${b(fmtInt(value(top)))} ${daily ? "daily " : ""}streams.`;
+  } else if (plan.singular) {
+    out.headline = `${b(top.title)} by ${top.artistName} is the most-streamed album ${daily ? "right now" : "of all time"} on Spotify, with ${b(fmtInt(value(top)))} ${daily ? "streams on the latest day" : "streams across its tracks"}.`;
+  } else {
+    out.headline = `The ${shown.length} most-streamed albums on Spotify${daily ? " by daily streams" : ""}. ${b(top.title)} by ${top.artistName} leads with ${b(fmtInt(value(top)))}.`;
+  }
+  out.table = {
+    columns: [
+      COL.rank("#", "Position in kworb's most-streamed albums list."),
+      { key: "album", label: "Album", format: "text" },
+      COL.artist(),
+      COL.total(date),
+      COL.daily(date),
+    ],
+    rows: shown.map((r) => ({
+      rank: r.rank,
+      album: r.title,
+      artist: r.artistId ? artistRef(r.artistId, r.artistName) : r.artistName,
+      total: r.totalStreams,
+      daily: r.dailyStreams,
+    })),
+  };
+  out.chart = barChart(daily ? "Daily streams" : "All-time streams", shown.slice(0, 15).map((r) => ({ name: r.title, value: value(r) })));
+  out.footnotes.push("Album streams are the sum of the album's tracks, as published by kworb.net. The list covers the top 200 albums.");
+  out.suggestions = [
+    `What are ${top.artistName}'s most streamed songs?`,
+    "What is the most streamed song of all time on Spotify?",
+    "What are the oldest songs with over 1 billion streams?",
+  ];
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Small builders
 
@@ -1217,6 +1540,10 @@ export async function executePlan(plan: QueryPlan): Promise<Partial_> {
     case "top_artists":
       out = await topArtists(plan);
       if (plan.country !== "global") out.assumptions.unshift("Artist totals and monthly listeners are only published globally.");
+      break;
+    case "top_albums":
+      out = await topAlbums(plan);
+      if (plan.country !== "global") out.assumptions.unshift("Album totals are only published globally.");
       break;
     case "chart":
       out = await chart(plan);

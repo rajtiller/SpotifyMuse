@@ -39,3 +39,60 @@ describe("rule-based parser", () => {
     expect(follow2.intent).toBe("compare");
   });
 });
+
+describe("release years and albums", () => {
+  const now = new Date("2026-12-20T00:00:00Z");
+  it.each([
+    ["Most streamed songs from 2016", { from: 2016, to: 2016 }],
+    ["biggest 80s songs", { from: 1980, to: 1989 }],
+    ["top songs of the 1990s", { from: 1990, to: 1999 }],
+    ["hits from the nineties", { from: 1990, to: 1999 }],
+    ["songs released before 1970", { from: null, to: 1969 }],
+    ["songs released since 2020", { from: 2020, to: null }],
+    ["most streamed songs from 2010 to 2015", { from: 2010, to: 2015 }],
+    ["top songs of the 2010s", { from: 2010, to: 2019 }],
+  ])("detects the release range in %s", async (q, range) => {
+    const { detectRelease } = await import("@/lib/query/rule-parser");
+    expect(detectRelease(q, now)).toEqual(range);
+  });
+  it("does not read stream counts or dates as years", async () => {
+    const { detectRelease } = await import("@/lib/query/rule-parser");
+    expect(detectRelease("How many songs have over 3 billion streams?", now)).toBeNull();
+    expect(detectRelease("Global chart on 2026-12-01", now)).toBeNull();
+  });
+  it("asks for the oldest songs over a billion", () => {
+    expect(p("waht are the oldest songs with over a billion streams")).toMatchObject({
+      intent: "top_tracks",
+      metric: "release_year",
+      order: "asc",
+      filters: { minStreams: 1e9 },
+    });
+  });
+  it("counts songs from a year over a threshold", () => {
+    expect(p("How many songs from 2024 have over 1 billion streams?")).toMatchObject({
+      intent: "count",
+      filters: { releasedFrom: 2024, releasedTo: 2024, minStreams: 1e9 },
+    });
+  });
+  it("keeps the year out of the artist filter", () => {
+    expect(p("Most streamed songs from 2016").filters.artist).toBeNull();
+    expect(p("Top songs from the 80s by Queen").filters).toMatchObject({ artist: "Queen", releasedFrom: 1980 });
+  });
+  it("answers when a song came out", () => {
+    expect(p("When was Blinding Lights released?")).toMatchObject({
+      intent: "track_stats",
+      metric: "release_year",
+      tracks: [{ title: "Blinding Lights", artist: null }],
+    });
+  });
+  it("ranks albums", () => {
+    expect(p("What are the most streamed albums?")).toMatchObject({ intent: "top_albums", entityType: "album" });
+    expect(p("Taylor Swift's most streamed album").filters.artist).toBe("Taylor Swift");
+    expect(p("Album sales of Adele").intent).toBe("unsupported");
+  });
+  it("switches the year in a follow-up", () => {
+    const first = p("Most streamed songs from 2016");
+    const next = parseWithRules("what about 2017?", [{ question: "Most streamed songs from 2016", plan: first }]);
+    expect(next.filters).toMatchObject({ releasedFrom: 2017, releasedTo: 2017 });
+  });
+});

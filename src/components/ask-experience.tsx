@@ -19,6 +19,9 @@ export const EXAMPLES = [
   "What song has spent the most days on the global daily chart?",
   "Show me the biggest gainers in the last 7 days",
   "Artist with the most monthly listeners right now",
+  "What are the oldest songs with over a billion streams?",
+  "Most streamed songs from the 80s",
+  "What are the most streamed albums?",
 ];
 
 type Turn = { id: number; question: string; answer?: Answer; error?: string };

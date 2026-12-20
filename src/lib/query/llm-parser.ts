@@ -25,6 +25,8 @@ Data available:
 - Monthly listeners per artist (rank, listeners, daily change, peak).
 - Daily and weekly Spotify charts per market ("global" plus countries such as us, gb, ca, au, de, fr, es, it, br, mx, jp, in, se, nl, ph): position, position change (NEW/RE for new entries), days or weeks on chart, peak, streams, streams change, 7-day streams and change (daily charts), chart total streams.
 - Chart career totals for global, us and gb: days/weeks on chart, days in top 10, peak, biggest single day/week streams, total chart streams.
+- Release years: kworb's "most streamed songs released in <year>" lists cover songs with 100M+ streams (up to 1,000 per year); one list per year from 2010, eras before that (before 1960, 1960s, 1970s, 1980s, 1990s, 2000-2004, 2005-2009).
+- Most streamed albums of all time (top 200): total and daily streams per album.
 - Snapshots are stored daily, so history and trends cover the days since scraping began.
 
 How to choose fields:
@@ -42,13 +44,19 @@ How to choose fields:
 - "How has X changed / X over time / trend" → history.
 - "How many songs have over 3 billion streams" → count with filters.minStreams. "How many songs does X have on the global chart" → count with intent count, filters.artist, metric position.
 - "Top songs by <artist>" → top_tracks with filters.artist.
+- "Most streamed songs from 2016 / of the 80s" → top_tracks with filters.releasedFrom and releasedTo (2016/2016, 1980/1989). "Released before 1990" → releasedTo 1989; "since 2020" → releasedFrom 2020.
+- "Oldest songs with over a billion streams" → top_tracks, metric release_year, order asc, filters.minStreams 1000000000. "Newest" → order desc.
+- "How many songs from 2024 have over 1 billion streams" → count with releasedFrom/releasedTo and minStreams.
+- "When was <song> released / what year did <song> come out" → track_stats, metric release_year.
+- "Most streamed albums", "Taylor Swift's biggest album" → top_albums, entityType album (filters.artist for one artist's albums).
+- Leave releasedFrom and releasedTo null unless the question is about when songs came out.
 - Write numbers in full: "3 billion" → 3000000000.
 - "yesterday", "today", "right now", "currently" all mean date "latest" (kworb publishes yesterday's data). A specific date → YYYY-MM-DD.
 - UK → "gb". Default country "global", chartType "daily", limit 10, order desc, window "1d", direction "gainers".
 - Use singular true when a single winner is asked for; keep limit at 10 so the table shows context.
 - Record any interpretation you made of an ambiguous question in assumptions (short, plain sentences).
 - If a follow-up refers to an earlier turn ("what about the UK?", "and weekly?", "show 20"), start from the previous plan and change only what the follow-up changes.
-- Use clarify only when no reasonable reading exists; use unsupported for things kworb cannot know (album sales, YouTube, revenue, lyrics, release dates).`;
+- Use clarify only when no reasonable reading exists; use unsupported for things kworb cannot know (album sales, YouTube, revenue, lyrics, exact release dates).`;
 
 /** Ask Claude to turn a question into a QueryPlan. Throws if the API call fails. */
 export async function parseWithClaude(question: string, context: TurnContext[] = []): Promise<QueryPlan> {

@@ -68,12 +68,23 @@ export interface ChartTotalRow extends Credit {
   totalStreams: number | null;
 }
 
+export interface AlbumRow {
+  rank: number;
+  artistId: string | null;
+  artistName: string;
+  title: string;
+  totalStreams: number;
+  dailyStreams: number | null;
+}
+
 export type Parsed =
   | { kind: "songs"; date: string | null; rows: SongRow[] }
   | { kind: "artists"; date: string | null; rows: ArtistRow[] }
   | { kind: "listeners"; date: string | null; rows: ListenerRow[] }
   | { kind: "chart"; country: string; chartType: "daily" | "weekly"; date: string | null; rows: ChartRow[] }
-  | { kind: "chartTotals"; country: string; chartType: "daily" | "weekly"; date: string | null; rows: ChartTotalRow[] };
+  | { kind: "chartTotals"; country: string; chartType: "daily" | "weekly"; date: string | null; rows: ChartTotalRow[] }
+  | { kind: "releases"; yearFrom: number; yearTo: number; date: string | null; rows: SongRow[] }
+  | { kind: "albums"; date: string | null; rows: AlbumRow[] };
 
 export interface Source {
   id: string;
@@ -227,6 +238,68 @@ export function parseChartTotals(html: string, country: string, chartType: "dail
   return { kind: "chartTotals", country, chartType, date: extractPageDate(html), rows };
 }
 
+/** A "most streamed songs released in <year / era>" page: same layout as songs.html. */
+export function parseReleases(html: string, yearFrom: number, yearTo: number): Parsed {
+  const songs = parseSongs(html);
+  if (songs.kind !== "songs") throw new Error("releases: unexpected parse result");
+  return { kind: "releases", yearFrom, yearTo, date: songs.date, rows: songs.rows };
+}
+
+/** albums.html: "Artist - <a href="/spotify/artist/<id>_albums.html">Album</a>", streams, daily. */
+export function parseAlbums(html: string): Parsed {
+  const t = parseMainTable(html);
+  if (!t.has(...CREDIT_KEYS) || !t.has("streams", "total")) {
+    throw new Error(`albums: unexpected headers ${JSON.stringify(t.headers)}`);
+  }
+  const rows: AlbumRow[] = [];
+  t.rows.forEach((row, i) => {
+    const cell = t.cell(row, ...CREDIT_KEYS);
+    const total = parseNum(t.text(row, "streams", "total"));
+    if (!cell || total == null) return;
+    const link = t.$(cell).find("a").first();
+    const text = t.$(cell).text().replace(/\s+/g, " ").trim();
+    let title = link.length ? link.text().trim() : "";
+    let artistName = "";
+    if (title && text.endsWith(title)) {
+      artistName = text.slice(0, text.length - title.length).replace(/\s+-\s*$/, "").trim();
+    } else {
+      const split = text.indexOf(" - ");
+      if (split < 0) return;
+      artistName = text.slice(0, split).trim();
+      title = text.slice(split + 3).trim();
+    }
+    if (!title || !artistName) return;
+    const id = (link.attr("href") ?? "").match(/artist\/([A-Za-z0-9]{10,32})_/)?.[1] ?? null;
+    rows.push({
+      rank: parseNum(t.text(row, "pos", "rank", "")) ?? i + 1,
+      artistId: id,
+      artistName,
+      title,
+      totalStreams: total,
+      dailyStreams: parseNum(t.text(row, "daily")),
+    });
+  });
+  return { kind: "albums", date: extractPageDate(html), rows };
+}
+
+/**
+ * kworb's songs-by-release-year pages: eras before 2010, then one page per year.
+ * The pre-1960 page is stored as 1900-1959.
+ */
+export function releasePages(currentYear = new Date().getUTCFullYear()): { slug: string; from: number; to: number }[] {
+  const pages = [
+    { slug: "1950", from: 1900, to: 1959 },
+    { slug: "1960", from: 1960, to: 1969 },
+    { slug: "1970", from: 1970, to: 1979 },
+    { slug: "1980", from: 1980, to: 1989 },
+    { slug: "1990", from: 1990, to: 1999 },
+    { slug: "2000", from: 2000, to: 2004 },
+    { slug: "2005", from: 2005, to: 2009 },
+  ];
+  for (let y = 2010; y <= currentYear; y++) pages.push({ slug: String(y), from: y, to: y });
+  return pages;
+}
+
 export interface SourceOptions {
   countries: string[];
   /** Countries whose *_totals pages are scraped (they are large). */
@@ -239,7 +312,17 @@ export function buildSources(opts: SourceOptions): Source[] {
     { id: "listeners", url: `${KWORB_BASE}listeners.html`, priority: 3, parse: parseListeners },
     // songs.html has no links, so it runs after the pages that carry Spotify IDs (see store.ts).
     { id: "songs", url: `${KWORB_BASE}songs.html`, priority: 4, parse: parseSongs },
+    { id: "albums", url: `${KWORB_BASE}albums.html`, priority: 3, parse: parseAlbums },
   ];
+  // Release-year pages are text-only like songs.html, so they also run after the linked pages.
+  for (const page of releasePages()) {
+    sources.push({
+      id: `released:${page.slug}`,
+      url: `${KWORB_BASE}songs_${page.slug}.html`,
+      priority: 4,
+      parse: (html) => parseReleases(html, page.from, page.to),
+    });
+  }
   const countries = ["global", ...opts.countries.filter((c) => c !== "global")];
   for (const c of countries) {
     for (const type of ["daily", "weekly"] as const) {

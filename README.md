@@ -34,6 +34,9 @@ SpotifyMuse never makes numbers up. A parser (a free built-in rule-based parser,
 - Top songs by Taylor Swift · How many songs have over 3 billion streams? · Number one song in the UK
 - Which song has spent the most weeks in the top 10 of the US weekly chart? · New entries on the US daily chart
 - Which artists gained the most monthly listeners today? · Show the stream history of Blinding Lights
+- What are the oldest songs with over a billion streams? · Most streamed songs from 2016 · Biggest 80s songs
+- How many songs from 2024 have over 1 billion streams? · When was Blinding Lights released?
+- What are the most streamed albums? · Taylor Swift's most streamed album
 
 ## Quick start
 
@@ -92,6 +95,8 @@ All data comes from public pages on [kworb.net](https://kworb.net/spotify/):
 | `listeners.html` | Monthly listeners: rank, listeners, daily change, peak rank, peak listeners |
 | `country/{market}_daily.html`, `_weekly.html` | Daily and weekly charts: position, change (NEW/RE), days/weeks, peak, times at peak, streams, change, 7-day, total |
 | `country/{market}_daily_totals.html`, `_weekly_totals.html` | Chart careers: days/weeks on chart, top-10 runs, peak, biggest single day/week, total chart streams |
+| `songs_{year}.html` | Most streamed songs by release year (songs with 100M+ streams, up to 1,000 per year): one page per year from 2010, eras before that (before 1960, the 1960s–1990s, 2000–2004, 2005–2009). Adds release years and totals for ~18,700 songs |
+| `albums.html` | Top 200 most streamed albums: total and daily streams |
 
 Markets default to global plus `us, gb, ca, au, de, fr, es, it, br, mx, jp, in, se, nl, ph` (`SCRAPE_COUNTRIES`); totals pages are scraped for `global, us, gb` (`SCRAPE_TOTALS_COUNTRIES`).
 
@@ -109,7 +114,7 @@ curl -X POST http://localhost:3000/api/admin/refresh -H "Authorization: Bearer $
 
 **History.** Daily charts, stream counts and listener counts are kept for `HISTORY_DAYS` (default 45); each day of history takes about 4–5 MB, so this fits Neon's free 0.5 GB. All-time chart totals and the latest values are always kept. Set `HISTORY_DAYS=0` to keep everything.
 
-**Being polite.** The scraper identifies itself with a descriptive User-Agent, waits `SCRAPE_DELAY_MS` (1.5 s) between requests, sends conditional requests (`If-None-Match`/`If-Modified-Since`), retries with backoff, and caches pages on disk under `.cache/`. A full run is 41 requests, once a day.
+**Being polite.** The scraper identifies itself with a descriptive User-Agent, waits `SCRAPE_DELAY_MS` (1.5 s) between requests, sends conditional requests (`If-None-Match`/`If-Modified-Since`), retries with backoff, and caches pages on disk under `.cache/`. A full run is about 67 requests, once a day.
 
 **Behind an HTTPS proxy?** Node's built-in `fetch` ignores `HTTPS_PROXY` unless you run with `NODE_USE_ENV_PROXY=1` (Node 22.21+).
 

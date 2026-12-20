@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { ask } from "@/lib/query";
-import { QueryPlanSchema } from "@/lib/query/plan";
+import { defaultPlan, QueryPlanSchema, type QueryPlan } from "@/lib/query/plan";
 import { rateLimit } from "@/lib/ratelimit";
 import { logger } from "@/lib/logger";
 
@@ -10,14 +10,36 @@ export const dynamic = "force-dynamic";
 
 const log = logger("api/ask");
 
+/**
+ * Plans saved by an older version of the page may lack newer fields: fill them
+ * from the defaults, and drop any plan that still doesn't fit.
+ */
+const LenientPlan = z.unknown().transform((raw, ctx): QueryPlan => {
+  const base = defaultPlan();
+  const obj = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const filters = (obj.filters && typeof obj.filters === "object" ? obj.filters : {}) as Record<string, unknown>;
+  const parsed = QueryPlanSchema.safeParse({ ...base, ...obj, filters: { ...base.filters, ...filters } });
+  if (!parsed.success) {
+    ctx.addIssue({ code: "custom", message: "invalid plan" });
+    return z.NEVER;
+  }
+  return parsed.data;
+});
+
 const Body = z.object({
   question: z.string().trim().min(2).max(400),
   context: z
-    .array(z.object({ question: z.string().max(400), plan: QueryPlanSchema }))
+    .array(z.unknown())
     .max(6)
-    .default([]),
+    .default([])
+    .transform((turns) =>
+      turns.flatMap((t) => {
+        const r = z.object({ question: z.string().max(400), plan: LenientPlan }).safeParse(t);
+        return r.success ? [r.data] : [];
+      }),
+    ),
   /** Optional pre-built plan (the compare page builds one directly). */
-  plan: QueryPlanSchema.optional(),
+  plan: LenientPlan.optional(),
 });
 
 export async function POST(req: Request) {

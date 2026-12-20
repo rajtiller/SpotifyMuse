@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseArtists, parseChart, parseChartTotals, parseListeners, parseSongs } from "@/lib/scraper/sources";
+import { parseAlbums, parseArtists, parseChart, parseChartTotals, parseListeners, parseReleases, parseSongs, releasePages } from "@/lib/scraper/sources";
 import { extractPageDate, headerKey, parseNum } from "@/lib/scraper/parse";
 
 const fixture = (name: string) => fs.readFileSync(path.join(__dirname, "fixtures", `${name}.html`), "utf8");
@@ -93,5 +93,34 @@ describe("charts", () => {
     const p = parseChartTotals(fixture("country_global_daily_totals"), "global", "daily");
     if (p.kind !== "chartTotals") throw new Error();
     expect(p.rows[0]).toMatchObject({ trackId: "0VjIjW4GlUZAMYd2vXMi3b", chartRuns: 2570, top10Runs: 446, peak: 1, timesAtPeak: 82, peakStreams: 8453567 });
+  });
+});
+
+describe("release-year and album pages", () => {
+  it("parses a songs-by-release-year page", () => {
+    const p = parseReleases(fixture("songs_2010"), 2010, 2010);
+    expect(p.kind).toBe("releases");
+    if (p.kind !== "releases") return;
+    expect(p.rows).toHaveLength(30);
+    expect(p.rows[0]).toMatchObject({ title: "Just the Way You Are", artistName: "Bruno Mars", totalStreams: 3616753938 });
+    expect(p.yearFrom).toBe(2010);
+  });
+  it("lists era pages before 2010 and one page per year after", () => {
+    const pages = releasePages(2026);
+    expect(pages[0]).toEqual({ slug: "1950", from: 1900, to: 1959 });
+    expect(pages.find((x) => x.slug === "2005")).toEqual({ slug: "2005", from: 2005, to: 2009 });
+    expect(pages.at(-1)).toEqual({ slug: "2026", from: 2026, to: 2026 });
+  });
+  it("parses albums with the artist link", () => {
+    const p = parseAlbums(fixture("albums"));
+    if (p.kind !== "albums") throw new Error("wrong kind");
+    expect(p.rows).toHaveLength(30);
+    expect(p.rows[0]).toMatchObject({
+      rank: 1,
+      title: "+-=÷×",
+      artistName: "Ed Sheeran",
+      artistId: "6eUKZXaKkcviH0Ku9w2n3V",
+      totalStreams: 38322090691,
+    });
   });
 });

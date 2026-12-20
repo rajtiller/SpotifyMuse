@@ -8,6 +8,7 @@ import { z } from "zod";
 export const INTENTS = [
   "top_tracks", // rank songs by all-time total or current daily streams (kworb songs.html)
   "top_artists", // rank artists by total streams, daily streams or monthly listeners
+  "top_albums", // rank albums by all-time total or daily streams (kworb albums.html, top 200)
   "chart", // a market's daily or weekly chart, optionally filtered (new entries, entered top N, artist)
   "track_stats", // stats for specific tracks
   "artist_stats", // stats for specific artists
@@ -30,11 +31,12 @@ export const METRICS = [
   "top10_runs", // days / weeks in the top 10
   "peak_streams", // biggest single chart day / week
   "position", // chart position
+  "release_year", // when a song came out (kworb's songs-by-release-year lists); order asc = oldest first
 ] as const;
 
 export const QueryPlanSchema = z.object({
   intent: z.enum(INTENTS),
-  entityType: z.enum(["track", "artist"]).describe("What is being ranked or described"),
+  entityType: z.enum(["track", "artist", "album"]).describe("What is being ranked or described"),
   metric: z.enum(METRICS),
   country: z
     .string()
@@ -63,6 +65,16 @@ export const QueryPlanSchema = z.object({
       .int()
       .nullable()
       .describe("Only songs that moved into the top N this period (new entries or climbers from outside N)"),
+    releasedFrom: z
+      .number()
+      .int()
+      .nullable()
+      .describe('Only songs released in or after this year (e.g. 1980 for "from the 80s", 2016 for "from 2016")'),
+    releasedTo: z
+      .number()
+      .int()
+      .nullable()
+      .describe('Only songs released in or before this year (e.g. 1989 for "from the 80s", 2016 for "from 2016")'),
   }),
   assumptions: z.array(z.string()).describe("Short notes on how an ambiguous question was interpreted"),
   clarification: z.string().nullable().describe("For intent=clarify/unsupported: the question to ask or the reason"),
@@ -92,6 +104,8 @@ export function defaultPlan(overrides: Partial<QueryPlan> = {}): QueryPlan {
       positionMax: null,
       newEntriesOnly: false,
       enteredTopN: null,
+      releasedFrom: null,
+      releasedTo: null,
     },
     assumptions: [],
     clarification: null,
@@ -103,8 +117,11 @@ export function defaultPlan(overrides: Partial<QueryPlan> = {}): QueryPlan {
 export function sanitizePlan(p: QueryPlan): QueryPlan {
   const limit = Number.isFinite(p.limit) ? Math.min(100, Math.max(1, Math.round(p.limit))) : 10;
   const country = (p.country || "global").toLowerCase().trim();
+  let { releasedFrom, releasedTo } = p.filters;
+  if (releasedFrom != null && releasedTo != null && releasedFrom > releasedTo) [releasedFrom, releasedTo] = [releasedTo, releasedFrom];
   return {
     ...p,
+    filters: { ...p.filters, releasedFrom: releasedFrom ?? null, releasedTo: releasedTo ?? null },
     limit,
     country: country === "uk" ? "gb" : country === "world" || country === "worldwide" ? "global" : country,
     date: /^\d{4}-\d{2}-\d{2}$/.test(p.date) || p.date === "previous" ? p.date : "latest",

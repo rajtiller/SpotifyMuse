@@ -13,10 +13,13 @@ export interface Snapshot {
   chartEntries: Record<string, unknown>[];
   chartTotals: Record<string, unknown>[];
   scrapeRuns: Record<string, unknown>[];
+  /** Added later: older snapshots don't have them. */
+  songReleases?: Record<string, unknown>[];
+  albums?: Record<string, unknown>[];
 }
 
 export async function exportSnapshot(db: PrismaClient): Promise<Snapshot> {
-  const [artists, tracks, trackArtists, trackStats, artistStats, listenerStats, chartEntries, chartTotals, scrapeRuns] =
+  const [artists, tracks, trackArtists, trackStats, artistStats, listenerStats, chartEntries, chartTotals, scrapeRuns, songReleases, albums] =
     await Promise.all([
       db.artist.findMany({ select: { id: true, name: true, nameKey: true } }),
       db.track.findMany({ select: { id: true, title: true, titleKey: true, artistName: true } }),
@@ -27,6 +30,8 @@ export async function exportSnapshot(db: PrismaClient): Promise<Snapshot> {
       db.chartEntry.findMany({ omit: { id: true } }),
       db.chartTotal.findMany(),
       db.scrapeRun.findMany({ where: { status: "ok" }, omit: { id: true } }),
+      db.songRelease.findMany(),
+      db.album.findMany(),
     ]);
   return {
     version: 1,
@@ -40,6 +45,8 @@ export async function exportSnapshot(db: PrismaClient): Promise<Snapshot> {
     chartEntries,
     chartTotals,
     scrapeRuns,
+    songReleases,
+    albums,
   };
 }
 
@@ -58,5 +65,7 @@ export async function importSnapshot(db: PrismaClient, s: Snapshot): Promise<num
   await chunk(s.chartEntries, (data) => db.chartEntry.createMany({ data: data as never }));
   await chunk(s.chartTotals, (data) => db.chartTotal.createMany({ data: data as never }));
   await chunk(s.scrapeRuns, (data) => db.scrapeRun.createMany({ data: data as never }));
+  await chunk(s.songReleases ?? [], (data) => db.songRelease.createMany({ data: data as never }));
+  await chunk(s.albums ?? [], (data) => db.album.createMany({ data: data as never }));
   return n;
 }

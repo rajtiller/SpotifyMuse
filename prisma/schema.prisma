@@ -47,6 +47,7 @@ model Track {
   stats        TrackStat[]
   chartEntries ChartEntry[]
   chartTotals  ChartTotal[]
+  release      SongRelease?
 
   @@index([titleKey])
 }
@@ -155,6 +156,39 @@ model ChartTotal {
 
   @@id([country, chartType, trackId])
   @@index([country, chartType, chartRuns])
+}
+
+// Release period of a song, from kworb's "most streamed songs released in <year>"
+// pages (songs_<year>.html; songs with 100M+ streams). From 2010 kworb lists
+// single years; before that, eras (e.g. 1980-1989, 2005-2009; "before 1960" is
+// stored as 1900-1959). Latest values only: totals here cover far more songs
+// than songs.html, which stops at its top 2,500.
+model SongRelease {
+  trackId      String @id
+  yearFrom     Int
+  yearTo       Int
+  date         String // data date of the scrape
+  totalStreams Float
+  dailyStreams Float?
+
+  track Track @relation(fields: [trackId], references: [id], onDelete: Cascade)
+
+  @@index([yearFrom, yearTo])
+  @@index([totalStreams])
+}
+
+// Most streamed albums of all time (kworb albums.html). Latest values only.
+model Album {
+  id           String  @id // normalised "artist|title"
+  rank         Int
+  artistId     String? // Spotify artist ID when kworb links it
+  artistName   String
+  title        String
+  date         String
+  totalStreams Float
+  dailyStreams Float?
+
+  @@index([artistId])
 }
 
 // Log of every scrape, used for "last updated" timestamps and debugging.
