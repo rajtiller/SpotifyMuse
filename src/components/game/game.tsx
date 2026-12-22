@@ -139,7 +139,7 @@ type Act = (a: { type: GameAction["type"]; [k: string]: unknown }) => void;
 function Lobby({ view, act }: { view: PlayerView; act: Act }) {
   const s = view.settings;
   const host = view.players.find((p) => p.id === view.hostId);
-  const toggleKind = (k: QuestionKind) => act({ type: "UPDATE_SETTINGS", settings: { kinds: s.kinds.includes(k) ? s.kinds.filter((x) => x !== k) : [...s.kinds, k] } });
+  const toggleKind = (k: QuestionKind) => act({ type: "UPDATE_SETTINGS", settings: {}, toggleKind: k });
   return (
     <Card className="flex flex-col gap-6 p-6">
       <div>
@@ -294,7 +294,7 @@ function Answering({ view, act, now }: { view: PlayerView; act: Act; now: number
                     <li key={`${i}-${e.text}`} className="flex items-center gap-1 rounded-full border bg-muted py-1 pr-1.5 pl-3 text-sm">
                       <span className="max-w-64 truncate">{e.text}</span>
                       {!timeUp && !mine.done && (
-                        <button aria-label={`Remove ${e.text}`} className="rounded-full p-0.5 text-muted-foreground hover:text-negative" onClick={() => act({ type: "REMOVE_ENTRY", index: i })}>
+                        <button aria-label={`Remove ${e.text}`} className="rounded-full p-0.5 text-muted-foreground hover:text-negative" onClick={() => act({ type: "REMOVE_ENTRY", text: e.text })}>
                           <X className="size-3.5" />
                         </button>
                       )}

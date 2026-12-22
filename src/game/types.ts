@@ -162,11 +162,11 @@ export type GameAction =
   | { type: "JOIN"; playerId: string; name: string; now: number }
   | { type: "LEAVE"; playerId: string; now: number }
   | { type: "SET_CONNECTED"; playerId: string; isConnected: boolean; now: number }
-  | { type: "UPDATE_SETTINGS"; playerId: string; settings: Partial<Settings>; now: number }
+  | { type: "UPDATE_SETTINGS"; playerId: string; settings: Partial<Settings>; toggleKind?: QuestionKind; now: number }
   | { type: "REMOVE_PLAYER"; playerId: string; targetId: string; now: number }
   | { type: "START_GAME"; playerId: string; now: number }
   | { type: "SUBMIT"; playerId: string; text: string; pickId?: string; now: number }
-  | { type: "REMOVE_ENTRY"; playerId: string; index: number; now: number }
+  | { type: "REMOVE_ENTRY"; playerId: string; text: string; now: number }
   | { type: "SET_DONE"; playerId: string; done: boolean; now: number }
   | { type: "SKIP_PHASE"; playerId: string; now: number }
   | { type: "NEXT_ROUND"; playerId: string; now: number }

@@ -84,13 +84,19 @@ export function applyAction(state: GameState, action: GameAction): ActionResult 
     case "UPDATE_SETTINGS": {
       if (state.hostId !== action.playerId) return fail("Only the host can change settings.");
       if (state.phase !== "lobby" && state.phase !== "over") return fail("Settings can't change mid-game.");
-      const s = action.settings;
+      const s = action.settings ?? {};
       const next: Settings = { ...state.settings };
       if (s.rounds !== undefined && ROUND_OPTIONS.includes(s.rounds)) next.rounds = s.rounds;
       if (s.seconds !== undefined && SECONDS_OPTIONS.includes(s.seconds)) next.seconds = s.seconds;
       if (typeof s.listMode === "boolean") next.listMode = s.listMode;
-      if (Array.isArray(s.kinds)) {
-        const kinds = QUESTION_KINDS.map((k) => k.kind).filter((k) => s.kinds!.includes(k));
+      // A toggle is applied to the server's current list, so quick clicks can't undo each other.
+      const wanted = action.toggleKind
+        ? next.kinds.includes(action.toggleKind)
+          ? next.kinds.filter((k) => k !== action.toggleKind)
+          : [...next.kinds, action.toggleKind]
+        : s.kinds;
+      if (Array.isArray(wanted)) {
+        const kinds = QUESTION_KINDS.map((k) => k.kind).filter((k) => wanted.includes(k));
         if (!kinds.length) return fail("Pick at least one kind of question.");
         next.kinds = kinds;
       }
@@ -176,8 +182,9 @@ export function applyAction(state: GameState, action: GameAction): ActionResult 
       const err = canAnswer(state, action.playerId, action.now);
       if (err) return fail(err);
       const prev = state.submissions[action.playerId];
-      if (!prev?.entries || action.index < 0 || action.index >= prev.entries.length) return ok(state);
-      const entries = prev.entries.filter((_, i) => i !== action.index);
+      // By text, not position, so two quick removals can't hit the wrong entry.
+      if (!prev?.entries || typeof action.text !== "string" || !prev.entries.some((e) => e.text === action.text)) return ok(state);
+      const entries = prev.entries.filter((e) => e.text !== action.text);
       const submissions = { ...state.submissions };
       if (entries.length) {
         const last = entries[entries.length - 1];

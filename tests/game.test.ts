@@ -153,7 +153,7 @@ describe("engine", () => {
       { type: "SUBMIT", playerId: "h", text: "Far Song", now: t + 7 },
       { type: "SUBMIT", playerId: "h", text: "Close Song", pickId: "c1", now: t + 8 },
       { type: "SUBMIT", playerId: "h", text: "Typo", now: t + 9 },
-      { type: "REMOVE_ENTRY", playerId: "h", index: 2, now: t + 10 },
+      { type: "REMOVE_ENTRY", playerId: "h", text: "Typo", now: t + 10 },
     );
     expect(applyAction(s, { type: "SUBMIT", playerId: "h", text: "far song!", now: t + 11 }).ok).toBe(false); // duplicate
     expect(s.submissions.h.entries?.map((e) => e.text)).toEqual(["Far Song", "Close Song"]);
@@ -186,6 +186,16 @@ describe("engine", () => {
     s = run(s, { type: "QUESTIONS_LOADED", gameId: s.gameId, questions: [q({ kind: "song", target: 1e9, answer: null })], now: t });
     s = run(s, { type: "JOIN", playerId: "p", name: "Pat", now: t }, { type: "SUBMIT", playerId: "h", text: "One", now: t + 1 }, { type: "SUBMIT", playerId: "h", text: "Two", now: t + 2 });
     expect(s.submissions.h.entries?.map((e) => e.text)).toEqual(["Two"]);
+  });
+
+  it("applies quick kind toggles to the current list", () => {
+    let s = run(createGame("ABC"), { type: "JOIN", playerId: "h", name: "Host", now: t });
+    s = run(
+      s,
+      { type: "UPDATE_SETTINGS", playerId: "h", settings: {}, toggleKind: "number", now: t },
+      { type: "UPDATE_SETTINGS", playerId: "h", settings: {}, toggleKind: "year", now: t },
+    );
+    expect(s.settings.kinds).toEqual(["song", "artist"]);
   });
 
   it("passes hosting on when the host leaves", () => {
