@@ -78,16 +78,22 @@ export function PlayHome() {
           Your name
           <input
             value={name}
+            autoFocus={!name}
             maxLength={20}
             autoComplete="nickname"
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Sam"
+            placeholder="What should friends call you?"
             className="h-11 w-full rounded-md border bg-background px-3 text-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         </label>
-        <Button size="lg" onClick={create} disabled={busy !== null}>
-          {busy === "create" ? "Creating…" : "Create a room"}
-        </Button>
+        <div className="flex flex-col gap-2">
+          <Button size="lg" onClick={create} disabled={busy !== null}>
+            {busy === "create" ? "Creating…" : "Create a room"}
+          </Button>
+          <button type="button" onClick={create} disabled={busy !== null} className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+            No one around? Create a room and play solo
+          </button>
+        </div>
         <div className="flex items-center gap-3 text-xs tracking-widest text-muted-foreground uppercase">
           <span className="h-px flex-1 bg-border" />
           or join one

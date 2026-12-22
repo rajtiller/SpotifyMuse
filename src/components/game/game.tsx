@@ -1,7 +1,7 @@
 "use client";
 
-import { Check, Clock, Copy, Crown, Loader2, LogOut, Trophy, X } from "lucide-react";
-import { useState } from "react";
+import { Check, Clock, Copy, Crown, Link as LinkIcon, Loader2, LogOut, Share2, Sparkles, Trophy, X } from "lucide-react";
+import { useEffect, useState } from "react";
 import { fmtAmount } from "@/game/scoring";
 import { QUESTION_KINDS, ROUND_OPTIONS, SECONDS_OPTIONS, type GameAction, type PlayerResult, type Question, type QuestionKind } from "@/game/types";
 import type { PlayerView } from "@/game/view";
@@ -25,6 +25,9 @@ interface Props {
   onQuit: () => void;
 }
 
+/** Ready-to-paste invite, e.g. "Join my Closest Wins room ABC: https://…/play/ABC". */
+export const inviteMessage = (code: string, url: string) => `Join my Closest Wins room ${code} (a Spotify numbers party game): ${url}`;
+
 const KIND_LABEL: Record<QuestionKind, string> = { song: "Name a song", artist: "Name an artist", number: "Guess the number", year: "Guess the year" };
 
 export function Game({ view, dispatch, now, error, banner, inviteUrl, onQuit }: Props) {
@@ -42,7 +45,7 @@ export function Game({ view, dispatch, now, error, banner, inviteUrl, onQuit }: 
       )}
       <div className="grid gap-6 md:grid-cols-[1fr_260px]">
         <section className="min-w-0">
-          {view.phase === "lobby" && <Lobby view={view} act={act} />}
+          {view.phase === "lobby" && <Lobby view={view} act={act} inviteUrl={inviteUrl} />}
           {view.phase === "loading" && <Waiting text="Picking questions from the latest kworb data…" />}
           {view.phase === "answering" && <Answering view={view} act={act} now={now} />}
           {view.phase === "judging" && <Waiting text="Looking up everyone's answers…" />}
@@ -67,12 +70,12 @@ function TopBar({ view, now, inviteUrl, onQuit }: { view: PlayerView; now: numbe
           variant="ghost"
           size="sm"
           onClick={() => {
-            void navigator.clipboard?.writeText(inviteUrl);
+            void navigator.clipboard?.writeText(inviteMessage(view.roomCode, inviteUrl));
             setCopied(true);
             setTimeout(() => setCopied(false), 1500);
           }}
         >
-          {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Invite link"}
+          {copied ? <Check /> : <Copy />} {copied ? "Invite copied" : "Copy invite"}
         </Button>
       </div>
       <div className="ml-auto flex items-center gap-3">
@@ -136,10 +139,49 @@ function Scoreboard({ view, act }: { view: PlayerView; act: (a: { type: GameActi
 
 type Act = (a: { type: GameAction["type"]; [k: string]: unknown }) => void;
 
-function Lobby({ view, act }: { view: PlayerView; act: Act }) {
+function InvitePanel({ code, url, alone }: { code: string; url: string; alone: boolean }) {
+  const [copied, setCopied] = useState<"invite" | "link" | null>(null);
+  const [canShare, setCanShare] = useState(false);
+  useEffect(() => setCanShare(typeof navigator !== "undefined" && "share" in navigator), []);
+  const copy = (what: "invite" | "link") => {
+    void navigator.clipboard?.writeText(what === "invite" ? inviteMessage(code, url) : url);
+    setCopied(what);
+    setTimeout(() => setCopied(null), 1600);
+  };
+  return (
+    <div className="flex flex-col items-center gap-4 rounded-lg border border-primary/40 bg-primary/5 p-5 text-center sm:flex-row sm:text-left">
+      <div className="flex flex-col items-center sm:items-start">
+        <span className="text-xs tracking-widest text-muted-foreground uppercase">Room code</span>
+        <span className="font-mono text-5xl font-bold tracking-[0.25em] text-primary">{code}</span>
+      </div>
+      <div className="flex flex-1 flex-col gap-2 sm:items-end">
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button size="lg" onClick={() => copy("invite")}>
+            {copied === "invite" ? <Check /> : <Copy />} {copied === "invite" ? "Invite copied" : "Copy invite"}
+          </Button>
+          {canShare ? (
+            <Button size="lg" variant="outline" onClick={() => void navigator.share({ title: "Closest Wins", text: inviteMessage(code, url) }).catch(() => {})}>
+              <Share2 /> Share
+            </Button>
+          ) : (
+            <Button size="lg" variant="outline" onClick={() => copy("link")}>
+              {copied === "link" ? <Check /> : <LinkIcon />} {copied === "link" ? "Link copied" : "Copy link"}
+            </Button>
+          )}
+        </div>
+        <p className="text-sm text-muted-foreground">
+          {alone ? "Friends join at spotify-muse.netlify.app/play with the code, or straight from the link. Playing alone works too." : "Friends can join with the code or the link, even mid-game."}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function Lobby({ view, act, inviteUrl }: { view: PlayerView; act: Act; inviteUrl: string }) {
   const s = view.settings;
   const host = view.players.find((p) => p.id === view.hostId);
   const toggleKind = (k: QuestionKind) => act({ type: "UPDATE_SETTINGS", settings: {}, toggleKind: k });
+  const alone = view.players.filter((p) => p.isConnected).length <= 1;
   return (
     <Card className="flex flex-col gap-6 p-6">
       <div>
@@ -148,6 +190,7 @@ function Lobby({ view, act }: { view: PlayerView; act: Act }) {
           Free-response questions about real Spotify numbers. The closer you are, the more points you get.
         </p>
       </div>
+      {inviteUrl && <InvitePanel code={view.roomCode} url={inviteUrl} alone={alone} />}
       {view.notice && <p className="rounded-md bg-negative/10 px-3 py-2 text-sm text-negative">{view.notice}</p>}
 
       <Setting label="Rounds">
@@ -205,12 +248,11 @@ function Lobby({ view, act }: { view: PlayerView; act: Act }) {
       <div className="flex flex-wrap items-center gap-3 border-t pt-5">
         {view.isHost ? (
           <Button size="lg" onClick={() => act({ type: "START_GAME" })}>
-            Start game
+            {alone ? "Start solo game" : "Start game"}
           </Button>
         ) : (
           <p className="text-muted-foreground">Waiting for {host?.name ?? "the host"} to start…</p>
         )}
-        <p className="text-sm text-muted-foreground">Share the room code or invite link. Anyone can join mid-game too.</p>
       </div>
     </Card>
   );
@@ -363,6 +405,7 @@ function Reveal({ view, act }: { view: PlayerView; act: Act }) {
         <QuestionHeader q={round.question} />
         <AnswerBox q={round.question} />
       </Card>
+      <RoundCallout view={view} q={round.question} results={round.results} />
       <ResultsTable view={view} q={round.question} results={round.results} />
       <div className="flex items-center gap-3">
         {view.isHost ? (
@@ -373,6 +416,44 @@ function Reveal({ view, act }: { view: PlayerView; act: Act }) {
           <p className="text-muted-foreground">Waiting for the host to continue…</p>
         )}
       </div>
+    </div>
+  );
+}
+
+/** "Raj was closest without going over: Levitating, 1.93B over." */
+function RoundCallout({ view, q, results }: { view: PlayerView; q: Question; results: PlayerResult[] }) {
+  const name = (id: string) => (id === view.viewerId ? "You" : (view.players.find((p) => p.id === id)?.name ?? "Someone"));
+  const winners = results.filter((r) => r.rank === 1 && r.points > 0);
+  if (!winners.length) {
+    const answered = results.filter((r) => r.text);
+    const why = !answered.length
+      ? "Nobody answered."
+      : answered.every((r) => r.problem === "Went over")
+        ? "Everyone went over."
+        : answered.every((r) => r.problem === "Came in under")
+          ? "Everyone came in under."
+          : "No answer counted.";
+    return <p className="animate-fade-up rounded-md bg-muted px-4 py-3 text-center font-medium">{why} No points this round.</p>;
+  }
+  const w = winners[0];
+  const rule = q.scoring === "accuracy" ? "closest" : q.mode === "under" ? "closest without going over" : q.mode === "over" ? "closest without going under" : "closest";
+  const who = winners.map((x) => name(x.playerId)).join(" & ");
+  const plural = winners.length > 1 || who === "You";
+  return (
+    <div className="animate-fade-up flex items-center gap-3 rounded-lg border border-primary/40 bg-primary/10 px-4 py-3">
+      {w.exact ? <Sparkles className="size-6 shrink-0 text-chart-3" /> : <Trophy className="size-6 shrink-0 text-chart-3" />}
+      <p className="min-w-0">
+        <span className="font-semibold">{who}</span> {w.exact ? "hit it exactly" : `${plural ? "were" : "was"} ${rule}`}
+        {w.label && (
+          <>
+            {" "}
+            with <span className="font-semibold">{w.label}</span>
+            {w.sub && <span className="text-muted-foreground"> by {w.sub}</span>}
+          </>
+        )}
+        {!w.exact && w.value != null && <span className="text-muted-foreground"> ({offText(q, w)})</span>}
+        <span className="font-semibold text-primary"> +{w.points}</span>
+      </p>
     </div>
   );
 }
@@ -415,8 +496,12 @@ function ResultsTable({ view, q, results }: { view: PlayerView; q: Question; res
   return (
     <Card className="overflow-hidden">
       <ul className="divide-y">
-        {results.map((r) => (
-          <li key={r.playerId} className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3", r.playerId === view.viewerId && "bg-accent")}>
+        {results.map((r, i) => (
+          <li
+            key={r.playerId}
+            style={{ animationDelay: `${150 + i * 120}ms` }}
+            className={cn("animate-fade-up flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3", r.playerId === view.viewerId && "bg-accent", r.rank === 1 && r.points > 0 && "border-l-4 border-l-primary")}
+          >
             <span className="w-7 text-center font-mono text-sm text-muted-foreground">{r.rank ? `#${r.rank}` : "–"}</span>
             <div className="min-w-0 flex-1">
               <p className="font-medium">{name(r.playerId)}</p>
