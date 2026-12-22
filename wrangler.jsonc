@@ -11,6 +11,6 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Main"] }],
   // The SpotifyMuse website, which makes the questions and checks answers.
-  "vars": { "SITE_URL": "https://genuine-pasca-52c500.netlify.app" },
+  "vars": { "SITE_URL": "https://spotify-muse.netlify.app" },
   "observability": { "enabled": true }
 }
