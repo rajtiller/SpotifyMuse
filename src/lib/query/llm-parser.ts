@@ -49,7 +49,8 @@ How to choose fields:
 - "How many songs from 2024 have over 1 billion streams" → count with releasedFrom/releasedTo and minStreams.
 - "When was <song> released / what year did <song> come out" → track_stats, metric release_year.
 - "Most streamed albums", "Taylor Swift's biggest album" → top_albums, entityType album (filters.artist for one artist's albums).
-- Leave releasedFrom and releasedTo null unless the question is about when songs came out.
+- kworb has no streams per calendar year. For "which song got the most streams in 2024" / "most streamed song of 2024", use top_tracks with releasedFrom = releasedTo = 2024 and add the assumption: "kworb doesn't publish how many streams songs got within a single year, so this ranks songs released in 2024 by their all-time streams." (Skip that note when the question says released / came out / from.)
+- Leave releasedFrom and releasedTo null unless the question names a year or era for songs.
 - Write numbers in full: "3 billion" → 3000000000.
 - "yesterday", "today", "right now", "currently" all mean date "latest" (kworb publishes yesterday's data). A specific date → YYYY-MM-DD.
 - UK → "gb". Default country "global", chartType "daily", limit 10, order desc, window "1d", direction "gainers".

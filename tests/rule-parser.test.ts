@@ -96,3 +96,19 @@ describe("release years and albums", () => {
     expect(next.filters).toMatchObject({ releasedFrom: 2017, releasedTo: 2017 });
   });
 });
+
+describe("streams within a year", () => {
+  it("reads a year followed by a comma", async () => {
+    const { detectRelease } = await import("@/lib/query/rule-parser");
+    expect(detectRelease("in 2024, what song received the most streams", new Date("2026-12-22T00:00:00Z"))).toEqual({ from: 2024, to: 2024 });
+  });
+  it("answers with that year's releases and says so", () => {
+    const plan = p("in 2024, what song received the most streams");
+    expect(plan).toMatchObject({ intent: "top_tracks", singular: true, filters: { releasedFrom: 2024, releasedTo: 2024 } });
+    expect(plan.assumptions.join(" ")).toMatch(/doesn't publish how many streams songs got within a single year/);
+  });
+  it("adds no note when the question is about releases", () => {
+    expect(p("Most streamed songs released in 2024").assumptions).toEqual([]);
+    expect(p("Most streamed songs from 2016").assumptions).toEqual([]);
+  });
+});

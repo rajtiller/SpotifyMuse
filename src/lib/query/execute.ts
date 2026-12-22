@@ -1232,7 +1232,7 @@ function releasedPhrase(from: number, to: number): string {
 /** "from 2016", "from the 1980s", "from 2015 or later" for a requested range. */
 function rangePhrase(from: number | null, to: number | null): string {
   if (from != null && to != null) {
-    if (from === to) return `from ${from}`;
+    if (from === to) return `released in ${from}`;
     if (from % 10 === 0 && to === from + 9) return `from the ${from}s`;
     return `released ${from}–${to}`;
   }
@@ -1330,7 +1330,7 @@ async function topTracksByRelease(plan: QueryPlan): Promise<Partial_> {
       out.details.push(`kworb groups songs released ${label(top)} together, so they're listed by streams rather than exact release date.`);
     }
   } else if (plan.singular) {
-    out.headline = `The most-streamed song${scope ? ` ${scope}` : ""} is ${b(top.track.title)} by ${top.track.artistName} (released ${label(top)}), with ${b(fmtInt(top.totalStreams))} streams on Spotify.`;
+    out.headline = `The most-streamed song${scope ? ` ${scope}` : ""} is ${b(top.track.title)} by ${top.track.artistName}${top.yearFrom === top.yearTo && from === to ? "" : ` (released ${label(top)})`}, with ${b(fmtInt(top.totalStreams))} all-time streams on Spotify.`;
   } else {
     const what = field === "dailyStreams" ? "daily streams" : "all-time streams";
     const others = [minStreams != null ? `with over ${fmtCompact(minStreams)} streams` : "", rangePhrase(from, to)].filter(Boolean).join(" ");

@@ -49,7 +49,8 @@ export function detectRelease(original: string, now = new Date()): { from: numbe
   if (m && yr(m[1]) && yr(m[2])) return { from: yr(m[1])!, to: yr(m[2])! };
   if (/\b(released|came out|dropped)\s+this year\b|\bthis year'?s\b|\bsongs? (?:of|from) this year\b/.test(q)) return { from: year, to: year };
   if (/\b(released|came out|dropped)\s+last year\b|\blast year'?s\b|\bsongs? (?:of|from) last year\b/.test(q)) return { from: year - 1, to: year - 1 };
-  m = q.match(/(?<![\d,.])\b(19[0-9]\d|20\d\d)\b(?![\d,.])/);
+  // A bare year, but not part of a number like "2,024" or "2024.5" (punctuation after it is fine).
+  m = q.match(/(?<!\d[,.]?)\b(19[0-9]\d|20\d\d)\b(?![,.]?\d)/);
   if (m && yr(m[1]) && !/\b(over|above|more than|at least|under|below|than)\s+\d{4}\b/.test(q)) return { from: yr(m[1])!, to: yr(m[1])! };
   return null;
 }
@@ -285,6 +286,14 @@ export function parseWithRules(question: string, context: TurnContext[] = []): Q
   if (rel) {
     plan.filters.releasedFrom = rel.from;
     plan.filters.releasedTo = rel.to;
+    // "Which song got the most streams in 2024" asks for streams *during* a year, which kworb
+    // doesn't publish. Answer with that year's releases, and say so.
+    const explicitRelease = /\b(released|release|came out|come out|dropped|debuted|from the|songs from|hits from)\b/.test(q);
+    if (!explicitRelease && rel.from === rel.to && rel.from != null) {
+      plan.assumptions.push(
+        `kworb doesn't publish how many streams songs got within a single year, so this ranks songs released in ${rel.from} by their all-time streams.`,
+      );
+    }
   }
   const minStreams = detectMinStreams(q);
   const byAge = /\b(oldest|earliest|newest)\b/.test(q);
