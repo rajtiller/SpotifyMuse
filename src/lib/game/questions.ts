@@ -270,9 +270,12 @@ export async function makeQuestions(count: number, kinds: QuestionKind[], rng: R
   const prompts = new Set<string>();
   for (const kind of order.slice(0, count)) {
     let q: Question | null = null;
-    for (let tries = 0; tries < 8 && (!q || prompts.has(q.prompt)); tries++) q = MAKERS[kind](ctx);
-    if (q && !prompts.has(q.prompt)) {
-      prompts.add(q.prompt);
+    // No repeats: neither the same prompt nor the same target twice (e.g. 800M streams with a different rule).
+    const keys = (x: Question) => [x.prompt, `${x.kind}|${x.unit}|${x.target ?? x.prompt}`];
+    const seen = (x: Question) => keys(x).some((k) => prompts.has(k));
+    for (let tries = 0; tries < 8 && (!q || seen(q)); tries++) q = MAKERS[kind](ctx);
+    if (q && !seen(q)) {
+      for (const k of keys(q)) prompts.add(k);
       out.push(q);
     }
   }
