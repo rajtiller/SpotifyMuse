@@ -133,7 +133,7 @@ export class Main extends Server<Env> {
       const key = `${g.gameId}:questions`;
       if (this.pending === key) return;
       this.pending = key;
-      void this.post<QuestionsResponse>("/api/game/questions", { count: g.settings.rounds, kinds: g.settings.kinds })
+      void this.post<QuestionsResponse>("/api/game/questions", { count: g.settings.rounds, kinds: g.settings.kinds, pool: g.settings.pool ?? "all" })
         .then((r) => this.apply({ type: "QUESTIONS_LOADED", gameId: g.gameId, questions: r.questions, now: Date.now() }))
         .catch(() =>
           this.apply({ type: "QUESTIONS_FAILED", gameId: g.gameId, message: "Couldn't load questions from SpotifyMuse. Try again.", now: Date.now() }),

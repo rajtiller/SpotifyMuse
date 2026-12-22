@@ -188,6 +188,15 @@ describe("engine", () => {
     expect(s.submissions.h.entries?.map((e) => e.text)).toEqual(["Two"]);
   });
 
+  it("lets the host pick a song pool and ignores unknown ones", () => {
+    let s = run(createGame("ABC"), { type: "JOIN", playerId: "h", name: "Host", now: t });
+    expect(s.settings.pool).toBe("all");
+    s = run(s, { type: "UPDATE_SETTINGS", playerId: "h", settings: { pool: "2010s" }, now: t });
+    expect(s.settings.pool).toBe("2010s");
+    s = run(s, { type: "UPDATE_SETTINGS", playerId: "h", settings: { pool: "1990s" as never }, now: t });
+    expect(s.settings.pool).toBe("2010s");
+  });
+
   it("applies quick kind toggles to the current list", () => {
     let s = run(createGame("ABC"), { type: "JOIN", playerId: "h", name: "Host", now: t });
     s = run(

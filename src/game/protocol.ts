@@ -1,4 +1,4 @@
-import type { GameAction, Question, Resolution } from "./types";
+import type { GameAction, Question, Resolution, SongPool } from "./types";
 import type { PlayerView } from "./view";
 
 /** Actions a client may send. The server fills in playerId and now itself. */
@@ -36,6 +36,7 @@ export const MAX_MESSAGE_BYTES = 4096;
 export interface QuestionsRequest {
   count: number;
   kinds: Question["kind"][];
+  pool?: SongPool;
 }
 export interface QuestionsResponse {
   questions: Question[];

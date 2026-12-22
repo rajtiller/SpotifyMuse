@@ -38,7 +38,16 @@ export interface Question {
   /** Target for song/artist rounds (public). */
   target: number | null;
   /** Restrictions a named song or artist must meet (checked by the website). */
-  constraint: { artistId?: string; artistName?: string; year?: number } | null;
+  constraint: {
+    artistId?: string;
+    artistName?: string;
+    year?: number;
+    /** Released within these years (the song pool's era). */
+    yearFrom?: number;
+    yearTo?: number;
+    /** In today's top 200 by daily streams. */
+    hits?: boolean;
+  } | null;
   /** Data date the numbers come from, e.g. "2026-12-20". */
   asOf: string;
   /** Hidden: the true value for number/year rounds. */
@@ -126,15 +135,26 @@ export interface Player {
   joinedAt: number;
 }
 
+/** Which songs a game draws on. Artist questions only follow "hits" (artists with a current hit). */
+export type SongPool = "all" | "2010s" | "2020s" | "hits";
+
+export const POOL_OPTIONS: { pool: SongPool; label: string; detail: string }[] = [
+  { pool: "all", label: "Any era", detail: "Every song kworb lists" },
+  { pool: "2010s", label: "2010s", detail: "Songs released 2010–2019" },
+  { pool: "2020s", label: "2020s", detail: "Songs released 2020 on" },
+  { pool: "hits", label: "Current hits", detail: "Today's top 200 songs, and their artists" },
+];
+
 export interface Settings {
   rounds: number;
   seconds: number;
   kinds: QuestionKind[];
   /** Song/artist rounds: name as many as you can in the time; your best one scores. */
   listMode: boolean;
+  pool: SongPool;
 }
 
-export const DEFAULT_SETTINGS: Settings = { rounds: 8, seconds: 45, kinds: ["song", "artist", "number", "year"], listMode: true };
+export const DEFAULT_SETTINGS: Settings = { rounds: 8, seconds: 45, kinds: ["song", "artist", "number", "year"], listMode: true, pool: "all" };
 export const ROUND_OPTIONS = [5, 8, 10, 15];
 export const SECONDS_OPTIONS = [30, 45, 60, 90];
 export const MAX_PLAYERS = 12;

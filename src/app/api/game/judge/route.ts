@@ -14,7 +14,14 @@ const Body = z.object({
     kind: z.enum(["song", "artist", "number", "year"]),
     unit: z.enum(["streams", "daily streams", "monthly listeners", "songs", "year"]),
     constraint: z
-      .object({ artistId: z.string().max(64).optional(), artistName: z.string().max(200).optional(), year: z.number().int().optional() })
+      .object({
+        artistId: z.string().max(64).optional(),
+        artistName: z.string().max(200).optional(),
+        year: z.number().int().optional(),
+        yearFrom: z.number().int().optional(),
+        yearTo: z.number().int().optional(),
+        hits: z.boolean().optional(),
+      })
       .nullable(),
   }).passthrough(),
   guesses: z

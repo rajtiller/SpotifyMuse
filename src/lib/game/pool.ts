@@ -32,7 +32,11 @@ export interface Pool {
   trackById: Map<string, PoolTrack>;
   artists: PoolArtist[];
   artistById: Map<string, PoolArtist>;
+  /** Today's top songs by daily streams ("current hits"). */
+  hits: Set<string>;
 }
+
+export const HITS_COUNT = 200;
 
 let cached: Pool | null = null;
 let building: Promise<Pool> | null = null;
@@ -128,5 +132,6 @@ async function build(): Promise<Pool> {
     trackById: new Map(tracks.map((x) => [x.id, x])),
     artists,
     artistById: new Map(artists.map((x) => [x.id, x])),
+    hits: new Set(unique.filter((x) => x.daily).sort((x, y) => y.daily! - x.daily!).slice(0, HITS_COUNT).map((x) => x.id)),
   };
 }

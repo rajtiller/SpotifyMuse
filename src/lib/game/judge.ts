@@ -68,7 +68,10 @@ async function judgeSong(q: Question, g: { playerId: string; text: string; pickI
   else if (q.constraint?.artistId && !track.artistIds.includes(q.constraint.artistId)) res.problem = `Not by ${q.constraint.artistName}`;
   else if (q.constraint?.year && track.year !== q.constraint.year) {
     res.problem = track.year ? `Released in ${track.year}, not ${q.constraint.year}` : `Not on kworb's ${q.constraint.year} list`;
-  }
+  } else if (q.constraint?.yearFrom != null && !(track.year != null && track.year >= q.constraint.yearFrom && track.year <= (q.constraint.yearTo ?? 9999))) {
+    const era = `${q.constraint.yearFrom}s`;
+    res.problem = track.year ? `Released in ${track.year}, not the ${era}` : `Not on kworb's ${era} release lists`;
+  } else if (q.constraint?.hits && !pool.hits.has(track.id)) res.problem = "Not in today's top 200";
   return res;
 }
 
@@ -81,6 +84,17 @@ async function judgeArtist(q: Question, g: { playerId: string; text: string; pic
     if (!artist) return { playerId: g.playerId, found: true, label: m.item.name, problem: "No numbers on kworb for this artist" };
   }
   const v = q.unit === "monthly listeners" ? artist.listeners : artist.total;
+  // Era and hits games: the artist needs a song in the pool.
+  const c = q.constraint;
+  if (c?.hits || c?.yearFrom != null) {
+    const id = artist.id;
+    const fits = (t: PoolTrack) =>
+      t.artistIds.includes(id) && (c.hits ? pool.hits.has(t.id) : t.year != null && t.year >= c.yearFrom! && t.year <= (c.yearTo ?? 9999));
+    if (!pool.tracks.some(fits)) {
+      const problem = c.hits ? "No song in today's top 200" : `No ${c.yearFrom}s song on kworb`;
+      return { playerId: g.playerId, found: true, label: artist.name, value: v ?? undefined, problem };
+    }
+  }
   if (v == null) {
     return {
       playerId: g.playerId,

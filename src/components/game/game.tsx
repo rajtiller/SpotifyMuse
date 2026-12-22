@@ -3,7 +3,7 @@
 import { Check, Clock, Copy, Crown, Link as LinkIcon, Loader2, LogOut, Share2, Sparkles, Trophy, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { fmtAmount } from "@/game/scoring";
-import { QUESTION_KINDS, ROUND_OPTIONS, SECONDS_OPTIONS, type GameAction, type PlayerResult, type Question, type QuestionKind } from "@/game/types";
+import { POOL_OPTIONS, QUESTION_KINDS, ROUND_OPTIONS, SECONDS_OPTIONS, type GameAction, type PlayerResult, type Question, type QuestionKind } from "@/game/types";
 import type { PlayerView } from "@/game/view";
 import { RichText } from "@/components/rich-text";
 import { Badge } from "@/components/ui/badge";
@@ -207,6 +207,17 @@ function Lobby({ view, act, inviteUrl }: { view: PlayerView; act: Act; inviteUrl
           </Choice>
         ))}
       </Setting>
+      <Setting label="Song pool">
+        {POOL_OPTIONS.map((o) => (
+          <Choice key={o.pool} on={(s.pool ?? "all") === o.pool} disabled={!view.isHost} onClick={() => act({ type: "UPDATE_SETTINGS", settings: { pool: o.pool } })}>
+            {o.label}
+          </Choice>
+        ))}
+      </Setting>
+      <p className="-mt-4 text-sm text-muted-foreground">
+        {POOL_OPTIONS.find((o) => o.pool === (s.pool ?? "all"))!.detail}.
+        {(s.pool ?? "all") !== "all" && " Every question uses only these songs, and named songs must come from them. Artists need a song in the pool."}
+      </p>
       <Setting label="Song and artist rounds">
         <Choice on={s.listMode} disabled={!view.isHost} onClick={() => act({ type: "UPDATE_SETTINGS", settings: { listMode: true } })}>
           List as many as you can

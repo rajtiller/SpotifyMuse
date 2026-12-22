@@ -3,6 +3,7 @@ import {
   DEFAULT_SETTINGS,
   MAX_ENTRIES,
   MAX_PLAYERS,
+  POOL_OPTIONS,
   QUESTION_KINDS,
   ROUND_OPTIONS,
   SECONDS_OPTIONS,
@@ -89,6 +90,7 @@ export function applyAction(state: GameState, action: GameAction): ActionResult 
       if (s.rounds !== undefined && ROUND_OPTIONS.includes(s.rounds)) next.rounds = s.rounds;
       if (s.seconds !== undefined && SECONDS_OPTIONS.includes(s.seconds)) next.seconds = s.seconds;
       if (typeof s.listMode === "boolean") next.listMode = s.listMode;
+      if (s.pool !== undefined && POOL_OPTIONS.some((o) => o.pool === s.pool)) next.pool = s.pool;
       // A toggle is applied to the server's current list, so quick clicks can't undo each other.
       const wanted = action.toggleKind
         ? next.kinds.includes(action.toggleKind)
