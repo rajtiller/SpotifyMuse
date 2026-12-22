@@ -102,13 +102,22 @@ describe("streams within a year", () => {
     const { detectRelease } = await import("@/lib/query/rule-parser");
     expect(detectRelease("in 2024, what song received the most streams", new Date("2026-12-22T00:00:00Z"))).toEqual({ from: 2024, to: 2024 });
   });
-  it("answers with that year's releases and says so", () => {
+  it("asks for streams counted within the year", () => {
     const plan = p("in 2024, what song received the most streams");
-    expect(plan).toMatchObject({ intent: "top_tracks", singular: true, filters: { releasedFrom: 2024, releasedTo: 2024 } });
-    expect(plan.assumptions.join(" ")).toMatch(/doesn't publish how many streams songs got within a single year/);
+    expect(plan).toMatchObject({ intent: "top_tracks", singular: true, filters: { streamYear: 2024, releasedFrom: 2024, releasedTo: 2024 } });
   });
-  it("adds no note when the question is about releases", () => {
-    expect(p("Most streamed songs released in 2024").assumptions).toEqual([]);
-    expect(p("Most streamed songs from 2016").assumptions).toEqual([]);
+  it("keeps release questions about releases", () => {
+    expect(p("Most streamed songs released in 2024").filters.streamYear).toBeNull();
+    expect(p("Most streamed songs from 2016").filters.streamYear).toBeNull();
+  });
+  it("separates the year from names", () => {
+    expect(p("most streamed song by Drake in 2026").filters).toMatchObject({ artist: "Drake", streamYear: 2026 });
+    expect(p("how many streams did Blinding Lights get in 2026")).toMatchObject({
+      intent: "track_stats",
+      tracks: [{ title: "Blinding Lights", artist: null }],
+      filters: { streamYear: 2026 },
+    });
+    expect(p("Taylor Swift's most streamed songs in 2026").filters).toMatchObject({ artist: "Taylor Swift", streamYear: 2026 });
+    expect(p("What is today's most streamed song?").filters.artist).toBeNull();
   });
 });

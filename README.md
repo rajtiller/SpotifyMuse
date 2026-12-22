@@ -11,6 +11,7 @@ SpotifyMuse never makes numbers up. A parser (a free built-in rule-based parser,
 ## Features
 
 - **Natural-language questions**: rankings, single-entity lookups, comparisons, charts by market, chart records, biggest gainers and losers, counts with thresholds, and history.
+- **Streams per year**: “which song got the most streams in 2027?”. kworb publishes no yearly totals, so SpotifyMuse counts them from its daily snapshots, starting Dec 17, 2026. Years before counting began are answered with that year's releases, and the answer says so.
 - **Conversation threads**: follow-ups like “what about the UK?”, “and weekly?” or “what about monthly listeners?” reuse the previous question's plan.
 - **Answer first, then data**: a headline answer, a sortable-looking data table with “explain this number” tooltips on column headers, a bar or line chart, footnotes, any assumptions it made, and source links with the data date.
 - **Clickable entities**: every song and artist links to a detail page (stats, chart positions in every market, chart career, history charts), and has a quick-ask button.
@@ -35,6 +36,7 @@ SpotifyMuse never makes numbers up. A parser (a free built-in rule-based parser,
 - Which song has spent the most weeks in the top 10 of the US weekly chart? · New entries on the US daily chart
 - Which artists gained the most monthly listeners today? · Show the stream history of Blinding Lights
 - What are the oldest songs with over a billion streams? · Most streamed songs from 2016 · Biggest 80s songs
+- Which song got the most streams in 2027? · How many streams did Blinding Lights get in 2027? · Taylor Swift's most streamed songs in 2027
 - How many songs from 2024 have over 1 billion streams? · When was Blinding Lights released?
 - What are the most streamed albums? · Taylor Swift's most streamed album
 
@@ -114,6 +116,8 @@ curl -X POST http://localhost:3000/api/admin/refresh -H "Authorization: Bearer $
 
 **History.** Daily charts, stream counts and listener counts are kept for `HISTORY_DAYS` (default 45); each day of history takes about 4–5 MB, so this fits Neon's free 0.5 GB. All-time chart totals and the latest values are always kept. Set `HISTORY_DAYS=0` to keep everything.
 
+**Streams per year.** After each scrape, `updateYearlyStreams` stores each song's streams for the current year: its latest all-time total minus its last total of the previous year (zero for a song released this year, once the previous year was tracked). Subtracting totals means a missed day loses nothing. It covers the ~18,700 songs in kworb's all-time and release-year lists, adds about 19,000 small rows a year, and isn't pruned. Counting began Dec 17, 2026, so 2026 covers Dec 17–31 and 2027 is the first full year.
+
 **Being polite.** The scraper identifies itself with a descriptive User-Agent, waits `SCRAPE_DELAY_MS` (1.5 s) between requests, sends conditional requests (`If-None-Match`/`If-Modified-Since`), retries with backoff, and caches pages on disk under `.cache/`. A full run is about 67 requests, once a day.
 
 **Behind an HTTPS proxy?** Node's built-in `fetch` ignores `HTTPS_PROXY` unless you run with `NODE_USE_ENV_PROXY=1` (Node 22.21+).
@@ -166,6 +170,8 @@ src/app/
 - `TrackStat`, `ArtistStat`, `ListenerStat`: one row per entity per data date (the history).
 - `ChartEntry`: one row per song per chart (market × daily/weekly × date).
 - `ChartTotal`: chart career totals per song and chart (latest values).
+- `SongRelease`, `Album`: release years and totals from the release-year lists, and the top albums.
+- `YearlyStreams`: streams per song per calendar year, counted by SpotifyMuse from its daily totals.
 - `ScrapeRun`: a log of every scrape, used for “last updated” and the status page.
 
 `songs.html` prints plain text with no Spotify IDs, so each row is linked to a known track with the same lead artist and title (from the chart and totals pages). Unlinked rows get a stable synthetic ID (prefixed `x`) and are merged automatically once a chart page supplies the real ID. List pages carry no date, so they take the date of the newest global daily chart, since kworb regenerates them together.

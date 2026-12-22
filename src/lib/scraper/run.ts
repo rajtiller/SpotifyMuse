@@ -2,7 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import { logger } from "@/lib/logger";
 import { fetchKworb } from "./http";
 import { buildSources, defaultSourceOptions, type Source } from "./sources";
-import { dedupeReleases, pruneHistory, reconcileSyntheticTracks, storeParsed } from "./store";
+import { dedupeReleases, pruneHistory, reconcileSyntheticTracks, storeParsed, updateYearlyStreams } from "./store";
 
 const log = logger("scraper");
 
@@ -77,6 +77,12 @@ async function doRun(db: PrismaClient, opts: RunOptions): Promise<RunSummary> {
     if (dupes) log.info("removed duplicate release entries", { rows: dupes });
   } catch (err) {
     log.warn("release dedupe failed", { error: (err as Error).message });
+  }
+  try {
+    const songs = await updateYearlyStreams(db);
+    if (songs) log.info("counted yearly streams", { songs });
+  } catch (err) {
+    log.warn("yearly streams failed", { error: (err as Error).message });
   }
   try {
     const pruned = await pruneHistory(db);

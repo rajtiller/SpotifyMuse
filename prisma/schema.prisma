@@ -48,6 +48,7 @@ model Track {
   chartEntries ChartEntry[]
   chartTotals  ChartTotal[]
   release      SongRelease?
+  yearly       YearlyStreams[]
 
   @@index([titleKey])
 }
@@ -175,6 +176,26 @@ model SongRelease {
 
   @@index([yearFrom, yearTo])
   @@index([totalStreams])
+}
+
+// Streams a song got within one calendar year, counted by SpotifyMuse itself
+// (kworb publishes no yearly totals): the change in the song's all-time total
+// from the last snapshot before the year to the latest snapshot in it. Starts
+// from zero for songs released that year when the whole year is tracked.
+model YearlyStreams {
+  trackId     String
+  year        Int
+  startDate   String // date of the starting total (the previous year's last snapshot, or first sighting)
+  startTotal  Float
+  endDate     String // date of the latest total counted
+  endTotal    Float
+  streams     Float // endTotal - startTotal
+  fromRelease Boolean @default(false) // counted from 0: released this year
+
+  track Track @relation(fields: [trackId], references: [id], onDelete: Cascade)
+
+  @@id([trackId, year])
+  @@index([year, streams])
 }
 
 // Most streamed albums of all time (kworb albums.html). Latest values only.

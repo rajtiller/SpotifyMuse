@@ -176,15 +176,23 @@ export async function reconcileSyntheticTracks(db: PrismaClient): Promise<number
   for (const s of synthetic) {
     const target = byKey.get(creditKey(s.artistName, s.title));
     if (!target) continue;
-    const [stats, release] = await Promise.all([
+    const [stats, release, yearly] = await Promise.all([
       db.trackStat.findMany({ where: { trackId: s.id } }),
       db.songRelease.findUnique({ where: { trackId: s.id } }),
+      db.yearlyStreams.findMany({ where: { trackId: s.id } }),
     ]);
     await db.$transaction([
       ...stats.map((st) =>
         db.trackStat.upsert({
           where: { trackId_date: { trackId: target, date: st.date } },
           create: { ...st, trackId: target },
+          update: {},
+        }),
+      ),
+      ...yearly.map((y) =>
+        db.yearlyStreams.upsert({
+          where: { trackId_year: { trackId: target, year: y.year } },
+          create: { ...y, trackId: target },
           update: {},
         }),
       ),
@@ -420,4 +428,85 @@ export async function dedupeReleases(db: PrismaClient): Promise<number> {
   }
   for (const ids of chunks(remove)) await db.songRelease.deleteMany({ where: { trackId: { in: ids } } });
   return remove.length;
+}
+
+/**
+ * Count streams per calendar year (kworb publishes no yearly totals). For the
+ * newest data date D in year Y, each song's Y row is
+ *   streams = total at D − total at the start of Y,
+ * where the start is the song's last total of Y−1 (or, for a song released in
+ * Y while Y−1 was tracked, zero; otherwise its first total seen in Y).
+ * Subtracting totals means a missed day loses nothing. Safe to run repeatedly.
+ * Returns the number of songs counted for Y.
+ */
+export async function updateYearlyStreams(db: PrismaClient): Promise<number> {
+  const [relAgg, statAgg] = await Promise.all([
+    db.songRelease.aggregate({ _max: { date: true } }),
+    db.trackStat.aggregate({ _max: { date: true } }),
+  ]);
+  const date = [relAgg._max.date, statAgg._max.date].filter(Boolean).sort().at(-1);
+  if (!date) return 0;
+  const year = Number(date.slice(0, 4));
+
+  // All-time totals on that date, from both kworb lists.
+  const [stats, releases] = await Promise.all([
+    db.trackStat.findMany({ where: { date }, select: { trackId: true, totalStreams: true } }),
+    db.songRelease.findMany({ where: { date }, select: { trackId: true, totalStreams: true, yearFrom: true, yearTo: true } }),
+  ]);
+  const totals = new Map<string, number>();
+  for (const r of stats) totals.set(r.trackId, r.totalStreams);
+  const releasedThisYear = new Set<string>();
+  for (const r of releases) {
+    totals.set(r.trackId, r.totalStreams);
+    if (r.yearFrom === year && r.yearTo === year) releasedThisYear.add(r.trackId);
+  }
+
+  // One recording can sit under two IDs when kworb credits it differently on
+  // two pages; identical title and total means the same song. Keep one.
+  const titles = new Map<string, string>();
+  for (const ids of chunks([...totals.keys()])) {
+    for (const t of await db.track.findMany({ where: { id: { in: ids } }, select: { id: true, title: true } })) titles.set(t.id, t.title);
+  }
+  const withRelease = new Set(releases.map((r) => r.trackId));
+  const keep = new Map<string, string>();
+  for (const id of totals.keys()) {
+    const k = `${baseTitleKey(titles.get(id) ?? id)}|${totals.get(id)}`;
+    const cur = keep.get(k);
+    if (!cur || (withRelease.has(id) && !withRelease.has(cur))) keep.set(k, id);
+  }
+  const counted = new Set(keep.values());
+
+  const [current, previous] = await Promise.all([
+    db.yearlyStreams.findMany({ where: { year } }),
+    db.yearlyStreams.findMany({ where: { year: year - 1 }, select: { trackId: true, endDate: true, endTotal: true } }),
+  ]);
+  const prevByTrack = new Map(previous.map((p) => [p.trackId, p]));
+  const fullYear = previous.length > 0;
+  const rows = new Map<string, Prisma.YearlyStreamsCreateManyInput>(current.map((c) => [c.trackId, c]));
+
+  for (const id of counted) {
+    const total = totals.get(id)!;
+    const existing = rows.get(id);
+    if (existing) {
+      if (date < existing.endDate) continue;
+      existing.endDate = date;
+      existing.endTotal = total;
+      existing.streams = Math.max(0, total - existing.startTotal);
+      continue;
+    }
+    const prev = prevByTrack.get(id);
+    const start = prev
+      ? { startDate: prev.endDate, startTotal: prev.endTotal, fromRelease: false }
+      : fullYear && releasedThisYear.has(id)
+        ? { startDate: `${year}-01-01`, startTotal: 0, fromRelease: true }
+        : { startDate: date, startTotal: total, fromRelease: false };
+    rows.set(id, { trackId: id, year, ...start, endDate: date, endTotal: total, streams: Math.max(0, total - start.startTotal) });
+  }
+
+  // Rewrite the year in one transaction: far fewer round trips than one update per song.
+  await db.$transaction([
+    db.yearlyStreams.deleteMany({ where: { year } }),
+    ...chunks([...rows.values()]).map((data) => db.yearlyStreams.createMany({ data })),
+  ]);
+  return rows.size;
 }

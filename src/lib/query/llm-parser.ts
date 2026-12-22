@@ -27,6 +27,7 @@ Data available:
 - Chart career totals for global, us and gb: days/weeks on chart, days in top 10, peak, biggest single day/week streams, total chart streams.
 - Release years: kworb's "most streamed songs released in <year>" lists cover songs with 100M+ streams (up to 1,000 per year); one list per year from 2010, eras before that (before 1960, 1960s, 1970s, 1980s, 1990s, 2000-2004, 2005-2009).
 - Most streamed albums of all time (top 200): total and daily streams per album.
+- Streams per calendar year, counted by SpotifyMuse from its daily snapshots since December 2026 (earlier years are not available).
 - Snapshots are stored daily, so history and trends cover the days since scraping began.
 
 How to choose fields:
@@ -49,7 +50,7 @@ How to choose fields:
 - "How many songs from 2024 have over 1 billion streams" → count with releasedFrom/releasedTo and minStreams.
 - "When was <song> released / what year did <song> come out" → track_stats, metric release_year.
 - "Most streamed albums", "Taylor Swift's biggest album" → top_albums, entityType album (filters.artist for one artist's albums).
-- kworb has no streams per calendar year. For "which song got the most streams in 2024" / "most streamed song of 2024", use top_tracks with releasedFrom = releasedTo = 2024 and add the assumption: "kworb doesn't publish how many streams songs got within a single year, so this ranks songs released in 2024 by their all-time streams." (Skip that note when the question says released / came out / from.)
+- Streams during a calendar year ("which song got the most streams in 2027", "most streamed song of 2027", "how many streams did X get in 2027") → filters.streamYear 2027. For rankings also set releasedFrom = releasedTo = 2027 (used when that year wasn't counted). Don't add assumptions about it; SpotifyMuse adds its own notes. Not for "released in / came out in / from <year>", which only use releasedFrom/releasedTo.
 - Leave releasedFrom and releasedTo null unless the question names a year or era for songs.
 - Write numbers in full: "3 billion" → 3000000000.
 - "yesterday", "today", "right now", "currently" all mean date "latest" (kworb publishes yesterday's data). A specific date → YYYY-MM-DD.

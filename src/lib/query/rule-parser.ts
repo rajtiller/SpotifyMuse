@@ -149,6 +149,14 @@ function splitList(s: string): string[] {
 }
 
 /** "top songs by Taylor Swift" → "Taylor Swift" (but not "by daily streams"). */
+/** "Drake in 2027" → "Drake": a trailing year or era belongs to the date filters. */
+function stripYear(name: string): string {
+  return name
+    .replace(/\s*,?\s+(?:in|during|from|of|for|released in)\s+(?:the\s+)?(?:\d{4}s?|'?\d0'?s|this year|last year)$/i, "")
+    .replace(/\s+(?:\d{4})$/, "")
+    .trim();
+}
+
 function filterArtist(q: string): string | null {
   const m = q.match(/\b(?:songs|tracks|hits)\s+(?:by|from)\s+(.+?)(?=\s+(?:in|on|by|with|ranked|sorted|this|last|right|of all)\b|[?.!]|$)/i);
   if (!m) return null;
@@ -157,6 +165,13 @@ function filterArtist(q: string): string | null {
   // "songs from 2016", "songs from the 80s" are release years, not artists.
   if (/^(?:the\s+)?(?:\d{4}|'?\d0'?s|\d{4}s|this year|last year|(?:fif|six|seven|eigh|nine)ties)\b/i.test(name)) return null;
   return name;
+}
+
+/** "Taylor Swift's most streamed songs" → "Taylor Swift" (but not "today's" or "Spotify's"). */
+function possessiveArtist(q: string): string | null {
+  const m = q.match(/^(?:what (?:are|is)\s+|show(?: me)?\s+)?(?:the\s+)?(.+?)['’]s\s+(?:\d+\s+)?(?:most[- ]streamed|biggest|top|best|most popular)\b/i);
+  if (!m || /^(?:this|last|today|tonight|spotify|the world|\d{4}|this year|last year)$/i.test(m[1].trim())) return null;
+  return cleanEntity(m[1]) || null;
 }
 
 function parseNumberPhrase(q: string): number | null {
@@ -188,7 +203,12 @@ export function parseWithRules(question: string, context: TurnContext[] = []): Q
     if (d.date) plan.date = d.date;
     const rel = detectRelease(original);
     if (rel) {
-      plan.filters = { ...plan.filters, releasedFrom: rel.from, releasedTo: rel.to };
+      plan.filters = {
+        ...plan.filters,
+        releasedFrom: rel.from,
+        releasedTo: rel.to,
+        streamYear: prev.filters.streamYear != null && rel.from === rel.to ? rel.from : null,
+      };
       if (plan.intent !== "count" && plan.intent !== "top_tracks") {
         plan.intent = "top_tracks";
         plan.entityType = "track";
@@ -286,14 +306,11 @@ export function parseWithRules(question: string, context: TurnContext[] = []): Q
   if (rel) {
     plan.filters.releasedFrom = rel.from;
     plan.filters.releasedTo = rel.to;
-    // "Which song got the most streams in 2024" asks for streams *during* a year, which kworb
-    // doesn't publish. Answer with that year's releases, and say so.
+    // "Which song got the most streams in 2027" asks for streams *during* a year. SpotifyMuse
+    // counts those from its daily snapshots; the release filters are the fallback for years
+    // before counting began (the executor says so).
     const explicitRelease = /\b(released|release|came out|come out|dropped|debuted|from the|songs from|hits from)\b/.test(q);
-    if (!explicitRelease && rel.from === rel.to && rel.from != null) {
-      plan.assumptions.push(
-        `kworb doesn't publish how many streams songs got within a single year, so this ranks songs released in ${rel.from} by their all-time streams.`,
-      );
-    }
+    if (!explicitRelease && rel.from === rel.to && rel.from != null) plan.filters.streamYear = rel.from;
   }
   const minStreams = detectMinStreams(q);
   const byAge = /\b(oldest|earliest|newest)\b/.test(q);
@@ -304,7 +321,7 @@ export function parseWithRules(question: string, context: TurnContext[] = []): Q
     plan.order = /\bnewest\b/.test(q) ? "desc" : byAge ? "asc" : "desc";
     if (minStreams != null) plan.filters.minStreams = minStreams;
     const trailingBy = original.match(/\bby\s+(?!daily|total|streams|all[- ]time|monthly)(.+?)[?.!]*$/i);
-    plan.filters.artist = filterArtist(original) ?? (trailingBy ? cleanEntity(trailingBy[1]) : null);
+    plan.filters.artist = filterArtist(original) ?? (trailingBy ? stripYear(cleanEntity(trailingBy[1])) || null : null) ?? possessiveArtist(original);
     plan.singular = !byAge && plan.singular;
     return sanitizePlan(plan);
   }
@@ -409,7 +426,7 @@ export function parseWithRules(question: string, context: TurnContext[] = []): Q
     original.match(/^(?:what are|what's|whats|show(?: me)?|give me|tell me about|stats (?:for|on)|numbers for|how is|how's)\s+(?:the\s+)?(?:stats|streams|numbers|monthly listeners)?\s*(?:for|of|on)?\s*(.+?)(?:'s)?(?:\s+(?:doing|stats|streams|numbers))?\??$/i);
   const looksLikeRanking = /\b(top|most|highest|biggest|chart|best|largest|leaders?|rank(ing|ed)?)\b/.test(q);
   if (statsMatch && !looksLikeRanking) {
-    const target = cleanEntity(statsMatch[1]);
+    const target = stripYear(cleanEntity(statsMatch[1]));
     if (target && !/^(it|they|this|that)$/i.test(target)) {
       if (listeners || /\bartist\b/.test(q)) {
         plan.intent = "artist_stats";
@@ -461,7 +478,7 @@ export function parseWithRules(question: string, context: TurnContext[] = []): Q
     plan.metric = "monthly_listeners";
     return sanitizePlan(plan);
   }
-  const artistFilter = filterArtist(original);
+  const artistFilter = filterArtist(original) ?? possessiveArtist(original);
   if (mentionsArtists && !artistFilter) {
     plan.intent = "top_artists";
     plan.entityType = "artist";

@@ -151,6 +151,7 @@ const COL = {
 // Intents
 
 async function topTracks(plan: QueryPlan): Promise<Partial_> {
+  if (plan.filters.streamYear != null && plan.metric !== "release_year") return topTracksByYear(plan, plan.filters.streamYear);
   if (plan.metric === "release_year" || plan.filters.releasedFrom != null || plan.filters.releasedTo != null) {
     return topTracksByRelease(plan);
   }
@@ -536,6 +537,30 @@ async function trackStats(plan: QueryPlan): Promise<Partial_> {
     out.sources.push(SRC.track(t.id));
   }
   out.headline = sentences.join(" ");
+  // "How many streams did X get in 2027?" (but not "1999 by Prince", where the year is the title).
+  const year = plan.filters.streamYear;
+  if (year != null && results.length === 1 && !results[0].t.title.includes(String(year))) {
+    const { t } = results[0];
+    const [row, cov] = await Promise.all([
+      prisma.yearlyStreams.findUnique({ where: { trackId_year: { trackId: t.id, year } } }),
+      yearCoverage(year),
+    ]);
+    if (row && cov && row.startDate !== row.endDate) {
+      const whole = cov.fullStart && cov.complete && (row.startDate < `${year}-01-01` || row.fromRelease);
+      const window = `${fmtDate(row.fromRelease ? `${year}-01-01` : row.startDate)} to ${fmtDate(row.endDate)}`;
+      out.headline =
+        `${b(t.title)} by ${t.artistName} got ${b(fmtInt(row.streams))} streams on Spotify in ${year}${whole ? "" : ` (counted ${window})`}. ` +
+        out.headline.replace(`${b(t.title)} by ${t.artistName} has`, "It has");
+      if (!whole) out.assumptions.push(`SpotifyMuse has counted ${year} only from ${window} so far, so this isn't the whole year.`);
+      out.footnotes.push(YEARLY_FOOTNOTE);
+    } else {
+      out.assumptions.push(
+        cov
+          ? `SpotifyMuse doesn't have ${year} streams counted for ${t.title} yet, so these are its all-time figures.`
+          : `kworb doesn't publish streams per year, and SpotifyMuse only started counting them in December 2026, so these are all-time figures.`,
+      );
+    }
+  }
   if (plan.metric === "release_year") {
     const lead = results.map(({ t, stat }) => {
       const r = stat.release;
@@ -620,6 +645,17 @@ async function trackSummary(trackId: string, date: string | null, dates: string[
 }
 
 async function artistStats(plan: QueryPlan): Promise<Partial_> {
+  const out = await artistStatsInner(plan);
+  const year = plan.filters.streamYear;
+  if (year != null && out.status === "ok" && plan.metric !== "monthly_listeners") {
+    const name = plan.artists[0] ?? plan.tracks[0]?.title ?? "this artist";
+    out.assumptions.push(`Streams per year are counted per song, not per artist, so these are all-time figures. Try “${name}'s most streamed songs in ${year}”.`);
+    out.suggestions.unshift(`${name}'s most streamed songs in ${year}`);
+  }
+  return out;
+}
+
+async function artistStatsInner(plan: QueryPlan): Promise<Partial_> {
   const out = base();
   const names = plan.artists.length ? plan.artists : plan.tracks.map((t) => t.title);
   if (!names.length) return clarify(out, "Which artist should I look up?");
@@ -1279,6 +1315,94 @@ async function releaseWhere(plan: QueryPlan, out: Partial_): Promise<{ where: Pr
     );
   }
   return { where, artist };
+}
+
+const YEARLY_FOOTNOTE =
+  "kworb publishes no yearly totals, so SpotifyMuse counts them itself: a song's streams in a year are the change in its all-time total over that year, from its daily snapshots. Counting began on Dec 17, 2026, and covers songs in kworb's top lists (about 18,000 songs with over 100 million streams, plus the global charts).";
+
+/** Earliest and latest dates counted for a year, and whether the whole year is covered. */
+async function yearCoverage(year: number) {
+  const [agg, prev] = await Promise.all([
+    prisma.yearlyStreams.aggregate({ where: { year }, _min: { startDate: true }, _max: { endDate: true } }),
+    prisma.yearlyStreams.count({ where: { year: year - 1 } }),
+  ]);
+  const end = agg._max.endDate;
+  if (!end) return null;
+  const start = prev ? `${year}-01-01` : (agg._min.startDate ?? end);
+  return { start, end, fullStart: prev > 0, complete: end >= `${year}-12-31` || end.slice(0, 4) > String(year) };
+}
+
+/** "the most streams in 2027": rank by streams counted within the year. */
+async function topTracksByYear(plan: QueryPlan, year: number): Promise<Partial_> {
+  const cov = await yearCoverage(year);
+  if (!cov || cov.start === cov.end) {
+    // Nothing counted for that year (before tracking began): rank that year's releases instead.
+    const fallback = await topTracksByRelease({
+      ...plan,
+      filters: { ...plan.filters, streamYear: null, releasedFrom: plan.filters.releasedFrom ?? year, releasedTo: plan.filters.releasedTo ?? year },
+    });
+    fallback.assumptions.unshift(
+      cov
+        ? `SpotifyMuse only started counting ${year}'s streams on ${fmtDate(cov.end)}, so there's nothing to rank yet. This ranks songs released in ${year} by their all-time streams instead.`
+        : `kworb doesn't publish how many streams songs got within a single year, and SpotifyMuse only started counting in December 2026, so this ranks songs released in ${year} by their all-time streams.`,
+    );
+    return fallback;
+  }
+
+  const out = base();
+  out.asOf = cov.end;
+  const where: Prisma.YearlyStreamsWhereInput = { year };
+  let artistName: string | null = null;
+  if (plan.filters.artist) {
+    const artist = await resolveArtist(plan.filters.artist, out);
+    if (!artist) return notFound(out, `I couldn't find an artist called “${plan.filters.artist}” in the data.`);
+    artistName = artist.name;
+    where.trackId = { in: await artistTrackIds(artist.id) };
+  }
+  if (plan.filters.minStreams != null || plan.filters.maxStreams != null) {
+    where.streams = {
+      ...(plan.filters.minStreams != null ? { gte: plan.filters.minStreams } : {}),
+      ...(plan.filters.maxStreams != null ? { lte: plan.filters.maxStreams } : {}),
+    };
+  }
+  const [rows, total] = await Promise.all([
+    prisma.yearlyStreams.findMany({ where, orderBy: [{ streams: plan.order }], take: plan.limit, include: { track: true } }),
+    prisma.yearlyStreams.count({ where }),
+  ]);
+  if (!rows.length) return notFound(out, `No songs${artistName ? ` by ${artistName}` : ""} have streams counted for ${year}.`);
+
+  const period = cov.fullStart && cov.complete ? `in ${year}` : `in ${year} (counted ${fmtDate(cov.start)} to ${fmtDate(cov.end)})`;
+  const top = rows[0];
+  const word = plan.order === "asc" ? "fewest" : "most";
+  out.headline =
+    plan.singular || plan.limit === 1
+      ? `${b(top.track.title)} by ${top.track.artistName} got the ${word} streams on Spotify ${period}${artistName ? ` of any ${artistName} song` : ""}: ${b(fmtInt(top.streams))}.`
+      : `The songs with the ${word} Spotify streams ${period}${artistName ? ` by ${artistName}` : ""}. ${b(top.track.title)} by ${top.track.artistName} leads with ${b(fmtInt(top.streams))}.`;
+  if (!cov.complete || !cov.fullStart) {
+    out.assumptions.push(
+      `SpotifyMuse has counted ${year} only from ${fmtDate(cov.start)} to ${fmtDate(cov.end)} so far, so these are streams in that window, not the whole year.`,
+    );
+  }
+  if (total > rows.length) out.details.push(`${fmtInt(total)} songs counted; showing ${rows.length}.`);
+  out.table = {
+    columns: [
+      COL.rank(),
+      COL.track(),
+      { key: "year", label: `Streams in ${year}`, format: "int", hint: `Streams counted ${fmtDate(cov.start)} – ${fmtDate(cov.end)}: the change in each song's all-time total.` },
+      COL.total(cov.end),
+    ],
+    rows: rows.map((r, i) => ({
+      rank: i + 1,
+      track: trackRef(r.trackId, r.track.title, r.track.artistName),
+      year: r.streams,
+      total: r.endTotal,
+    })),
+  };
+  out.chart = barChart(`Streams in ${year}`, rows.slice(0, 15).map((r) => ({ name: r.track.title, value: r.streams })));
+  out.footnotes.push(YEARLY_FOOTNOTE);
+  out.sources.push(SRC.songs, SRC.released(year, year));
+  out.suggestions.push(`Most streamed songs released in ${year}`);
+  return out;
 }
 
 async function topTracksByRelease(plan: QueryPlan): Promise<Partial_> {

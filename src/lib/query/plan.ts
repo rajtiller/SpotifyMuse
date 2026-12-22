@@ -75,6 +75,11 @@ export const QueryPlanSchema = z.object({
       .int()
       .nullable()
       .describe('Only songs released in or before this year (e.g. 1989 for "from the 80s", 2016 for "from 2016")'),
+    streamYear: z
+      .number()
+      .int()
+      .nullable()
+      .describe('Streams received during this calendar year ("most streams in 2027", "how many streams did X get in 2027")'),
   }),
   assumptions: z.array(z.string()).describe("Short notes on how an ambiguous question was interpreted"),
   clarification: z.string().nullable().describe("For intent=clarify/unsupported: the question to ask or the reason"),
@@ -106,6 +111,7 @@ export function defaultPlan(overrides: Partial<QueryPlan> = {}): QueryPlan {
       enteredTopN: null,
       releasedFrom: null,
       releasedTo: null,
+      streamYear: null,
     },
     assumptions: [],
     clarification: null,
