@@ -25,6 +25,9 @@ export function SiteHeader() {
         </Link>
         <nav className="flex items-center gap-1 text-sm sm:gap-3">
           <Freshness />
+          <Link href="/play" className="rounded-md px-2 py-1.5 font-medium text-primary hover:text-primary/80">
+            Play
+          </Link>
           <Link href="/compare" className="rounded-md px-2 py-1.5 text-muted-foreground hover:text-foreground">
             Compare
           </Link>

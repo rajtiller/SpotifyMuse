@@ -2,12 +2,12 @@
   "name": "spotifymuse",
   "version": "1.0.0",
   "private": true,
-  "description": "SpotifyMuse — ask natural-language questions about Spotify streaming stats, answered from kworb.net data.",
+  "description": "SpotifyMuse \u2014 ask natural-language questions about Spotify streaming stats, answered from kworb.net data.",
   "scripts": {
     "dev": "next dev",
     "build": "prisma generate && next build",
     "start": "next start",
-    "lint": "tsc --noEmit",
+    "lint": "tsc --noEmit && tsc --noEmit -p party",
     "test": "vitest run",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
@@ -17,7 +17,10 @@
     "setup": "prisma migrate deploy && tsx scripts/seed.ts",
     "postinstall": "prisma generate",
     "db:export": "tsx scripts/export-snapshot.ts",
-    "ask": "tsx scripts/ask.ts"
+    "ask": "tsx scripts/ask.ts",
+    "party": "wrangler dev --port 1999 --var SITE_URL:http://localhost:3000",
+    "deploy:party": "wrangler deploy",
+    "typecheck:party": "tsc --noEmit -p party"
   },
   "engines": {
     "node": ">=20"
@@ -35,6 +38,8 @@
     "next": "^16.5.3",
     "next-themes": "^0.4.6",
     "node-cron": "^4.6.0",
+    "partyserver": "^0.5.10",
+    "partysocket": "^1.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "recharts": "^3.11.3",
@@ -52,6 +57,7 @@
     "tailwindcss": "^4.3.5",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.2"
   }
 }

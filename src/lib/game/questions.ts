@@ -1,0 +1,280 @@
+/**
+ * Builds game questions from kworb data. Every target, answer and "best
+ * possible" pick comes from the latest stored numbers.
+ */
+import { fmtDate } from "@/lib/format";
+import { fmtAmount } from "@/game/scoring";
+import type { Question, QuestionKind, TargetMode, Unit } from "@/game/types";
+import { getPool, type Pool, type PoolArtist, type PoolTrack } from "./pool";
+
+type Rng = () => number;
+const pick = <T,>(arr: T[], rng: Rng): T => arr[Math.floor(rng() * arr.length)];
+const chance = (p: number, rng: Rng) => rng() < p;
+
+/** A round number near v: 2 significant figures, often 1 (2B, 850M, 1.4B, 45M). */
+export function niceNumber(v: number, rng: Rng = Math.random): number {
+  const mag = 10 ** Math.floor(Math.log10(v));
+  const sig = chance(0.45, rng) ? 1 : v / mag >= 5 ? 1 : 2; // 5.5B → 5.5B is fine, 7.3B → 7B
+  const step = sig === 1 ? mag / (v / mag < 3 ? 2 : 1) : mag / 10;
+  return Math.max(step, Math.round(v / step) * step);
+}
+
+function modeFor(rng: Rng): TargetMode {
+  const r = rng();
+  return r < 0.5 ? "closest" : r < 0.78 ? "under" : "over";
+}
+
+const RULES: Record<TargetMode, string> = {
+  closest: "Closest wins, over or under.",
+  under: "Closest without going over wins. Over scores nothing.",
+  over: "Closest without going under wins. Under scores nothing.",
+};
+const MODE_SUFFIX: Record<TargetMode, string> = { closest: "", under: ", **without going over**", over: ", **without going under**" };
+const RANK_NOTE = " Points by place: 100, 75, 55, 40…";
+
+const sideOk = (mode: TargetMode, v: number, t: number) => (mode === "under" ? v <= t : mode === "over" ? v >= t : true);
+
+function bestOf<T>(items: T[], value: (x: T) => number | null, target: number, mode: TargetMode): T | null {
+  let best: T | null = null;
+  let bestOff = Infinity;
+  for (const x of items) {
+    const v = value(x);
+    if (v == null || !sideOk(mode, v, target)) continue;
+    const off = Math.abs(v - target);
+    if (off < bestOff) {
+      best = x;
+      bestOff = off;
+    }
+  }
+  return best;
+}
+
+interface Ctx {
+  pool: Pool;
+  rng: Rng;
+  used: Set<string>;
+  n: number;
+}
+
+function id(ctx: Ctx) {
+  return `q${ctx.n++}-${Math.floor(ctx.rng() * 1e9).toString(36)}`;
+}
+
+// --- Name a song -------------------------------------------------------------------
+
+function songQuestion(ctx: Ctx): Question | null {
+  const { pool, rng } = ctx;
+  const daily = chance(0.2, rng) && pool.tracks.some((t) => t.daily);
+  const unit: Unit = daily ? "daily streams" : "streams";
+  const val = (t: PoolTrack) => (daily ? t.daily : t.total);
+
+  let candidates = pool.tracks;
+  let constraint: Question["constraint"] = null;
+  let phrase = "";
+  const r = rng();
+  if (r < 0.3) {
+    // An artist with plenty of songs to choose from.
+    const counts = new Map<string, number>();
+    for (const t of pool.tracks) for (const a of t.artistIds) counts.set(a, (counts.get(a) ?? 0) + 1);
+    const big = pool.artists.filter((a) => (counts.get(a.id) ?? 0) >= 12 && !ctx.used.has(a.id));
+    if (big.length) {
+      const artist = pick(big.sort((x, y) => (y.listeners ?? 0) - (x.listeners ?? 0)).slice(0, 80), rng);
+      ctx.used.add(artist.id);
+      candidates = pool.tracks.filter((t) => t.artistIds.includes(artist.id));
+      constraint = { artistId: artist.id, artistName: artist.name };
+      phrase = ` by **${artist.name}**`;
+    }
+  } else if (r < 0.45) {
+    const years = [...new Set(pool.tracks.map((t) => t.year).filter((y): y is number => y != null))];
+    const year = pick(years, rng);
+    candidates = pool.tracks.filter((t) => t.year === year);
+    constraint = { year };
+    phrase = ` released in **${year}**`;
+  }
+  candidates = candidates.filter((t) => (val(t) ?? 0) > 0);
+  if (candidates.length < 6) return null;
+
+  // Aim at a value real songs have: start from one of them, then round.
+  const sorted = [...candidates].sort((a, b) => val(b)! - val(a)!);
+  const lo = Math.floor(sorted.length * (constraint ? 0.05 : 0.02));
+  const hi = Math.max(lo + 1, Math.floor(sorted.length * (constraint ? 0.7 : 0.25)));
+  const anchor = val(pick(sorted.slice(lo, hi), rng))!;
+  const target = niceNumber(anchor * (0.9 + rng() * 0.2), rng);
+  let mode = modeFor(rng);
+  if (!bestOf(candidates, val, target, mode)) mode = "closest";
+  const best = bestOf(candidates, val, target, mode)!;
+
+  const amount = `**${fmtAmount(target)}**`;
+  const prompt = daily
+    ? `Name a song${phrase} that got as close to ${amount} streams on ${fmtDate(pool.trackDate)} as you can${MODE_SUFFIX[mode]}.`
+    : `Name a song${phrase} with as close to ${amount} all-time streams as you can${MODE_SUFFIX[mode]}.`;
+  return {
+    id: id(ctx),
+    kind: "song",
+    prompt,
+    rule: RULES[mode] + RANK_NOTE,
+    mode,
+    scoring: "rank",
+    unit,
+    target,
+    constraint,
+    asOf: pool.trackDate,
+    answer: null,
+    best: { label: best.title, sub: best.artistName, value: val(best)! },
+  };
+}
+
+// --- Name an artist ------------------------------------------------------------------
+
+function artistQuestion(ctx: Ctx): Question | null {
+  const { pool, rng } = ctx;
+  const listeners = chance(0.65, rng) || !pool.artists.some((a) => a.total);
+  const unit: Unit = listeners ? "monthly listeners" : "streams";
+  const val = (a: PoolArtist) => (listeners ? a.listeners : a.total);
+  const candidates = pool.artists.filter((a) => (val(a) ?? 0) > 0);
+  if (candidates.length < 10) return null;
+  const sorted = [...candidates].sort((a, b) => val(b)! - val(a)!);
+  const anchor = val(pick(sorted.slice(3, Math.min(sorted.length, 400)), rng))!;
+  const target = niceNumber(anchor * (0.9 + rng() * 0.2), rng);
+  let mode = modeFor(rng);
+  if (!bestOf(candidates, val, target, mode)) mode = "closest";
+  const best = bestOf(candidates, val, target, mode)!;
+  const amount = `**${fmtAmount(target)}**`;
+  return {
+    id: id(ctx),
+    kind: "artist",
+    prompt: listeners
+      ? `Name an artist with as close to ${amount} monthly listeners as you can${MODE_SUFFIX[mode]}.`
+      : `Name an artist with as close to ${amount} all-time streams (all their songs) as you can${MODE_SUFFIX[mode]}.`,
+    rule: RULES[mode] + RANK_NOTE,
+    mode,
+    scoring: "rank",
+    unit,
+    target,
+    constraint: null,
+    asOf: listeners ? (pool.listenerDate ?? pool.trackDate) : (pool.artistDate ?? pool.trackDate),
+    answer: null,
+    best: { label: best.name, value: val(best)! },
+  };
+}
+
+// --- Guess a number ------------------------------------------------------------------
+
+function numberQuestion(ctx: Ctx): Question | null {
+  const { pool, rng, used } = ctx;
+  const mode: TargetMode = chance(0.3, rng) ? "under" : "closest";
+  const rule =
+    (mode === "under" ? "Closest without going over wins (ratio counts: 10% off is 10% off)." : "Closest wins, over or under (ratio counts: 10% off is 10% off).") +
+    RANK_NOTE;
+  const make = (prompt: string, unit: Unit, answer: number, asOf: string): Question => ({
+    id: id(ctx),
+    kind: "number",
+    prompt: prompt + (mode === "under" ? " Don't go over." : ""),
+    rule,
+    mode,
+    scoring: "rank",
+    unit,
+    target: null,
+    constraint: null,
+    asOf,
+    answer: Math.round(answer),
+    best: null,
+  });
+  const fresh = <T extends { id: string }>(xs: T[]) => xs.filter((x) => !used.has(x.id));
+
+  const r = rng();
+  if (r < 0.35) {
+    const t = pick(fresh(pool.tracks.slice(0, 300)), rng);
+    used.add(t.id);
+    return make(`How many all-time streams does **${t.title}** by ${t.artistName} have?`, "streams", t.total, pool.trackDate);
+  }
+  if (r < 0.5) {
+    const top = fresh(pool.tracks.filter((t) => t.daily).sort((a, b) => b.daily! - a.daily!).slice(0, 100));
+    if (!top.length) return null;
+    const t = pick(top, rng);
+    used.add(t.id);
+    return make(`How many streams did **${t.title}** by ${t.artistName} get on ${fmtDate(pool.trackDate)}?`, "daily streams", t.daily!, pool.trackDate);
+  }
+  if (r < 0.75) {
+    const top = fresh(pool.artists.filter((a) => a.listeners).sort((a, b) => b.listeners! - a.listeners!).slice(0, 250));
+    if (!top.length) return null;
+    const a = pick(top, rng);
+    used.add(a.id);
+    return make(`How many monthly listeners does **${a.name}** have?`, "monthly listeners", a.listeners!, pool.listenerDate ?? pool.trackDate);
+  }
+  if (r < 0.85) {
+    const top = fresh(pool.artists.filter((a) => a.total).sort((a, b) => b.total! - a.total!).slice(0, 200));
+    if (!top.length) return null;
+    const a = pick(top, rng);
+    used.add(a.id);
+    return make(`How many all-time streams does **${a.name}** have, across all their songs?`, "streams", a.total!, pool.artistDate ?? pool.trackDate);
+  }
+  // Counts: "How many songs have over 2B streams?" or one artist's billion-stream songs.
+  if (chance(0.5, rng)) {
+    const threshold = pick([1e9, 1.5e9, 2e9, 2.5e9, 3e9], rng);
+    const n = pool.tracks.filter((t) => t.total >= threshold).length;
+    return make(`How many songs have over **${fmtAmount(threshold)}** streams on Spotify?`, "songs", n, pool.trackDate);
+  }
+  const counts = new Map<string, number>();
+  for (const t of pool.tracks) if (t.total >= 1e9 && t.artistIds[0]) counts.set(t.artistIds[0], (counts.get(t.artistIds[0]) ?? 0) + 1);
+  const artists = fresh(pool.artists.filter((a) => (counts.get(a.id) ?? 0) >= 3));
+  if (!artists.length) return null;
+  const a = pick(artists, rng);
+  used.add(a.id);
+  return make(`How many songs led by **${a.name}** have over **1B** streams?`, "songs", counts.get(a.id)!, pool.trackDate);
+}
+
+// --- Guess a year ------------------------------------------------------------------------
+
+function yearQuestion(ctx: Ctx): Question | null {
+  const { pool, rng, used } = ctx;
+  const songs = pool.tracks.filter((t) => t.year != null && t.total >= 3e8 && !used.has(t.id)).slice(0, 600);
+  if (!songs.length) return null;
+  const t = pick(songs, rng);
+  used.add(t.id);
+  return {
+    id: id(ctx),
+    kind: "year",
+    prompt: `What year was **${t.title}** by ${t.artistName} released?`,
+    rule: "100 points if exact, 60 if a year off, 30 if two, 10 if three.",
+    mode: "closest",
+    scoring: "accuracy",
+    unit: "year",
+    target: null,
+    constraint: null,
+    asOf: pool.trackDate,
+    answer: t.year!,
+    best: null,
+  };
+}
+
+const MAKERS: Record<QuestionKind, (ctx: Ctx) => Question | null> = {
+  song: songQuestion,
+  artist: artistQuestion,
+  number: numberQuestion,
+  year: yearQuestion,
+};
+
+/** `count` questions mixing the chosen kinds, never the same kind twice in a row when there's a choice. */
+export async function makeQuestions(count: number, kinds: QuestionKind[], rng: Rng = Math.random): Promise<Question[]> {
+  const pool = await getPool();
+  if (!pool.tracks.length) return [];
+  const ctx: Ctx = { pool, rng, used: new Set(), n: 1 };
+  const order: QuestionKind[] = [];
+  while (order.length < count) {
+    const bag = [...kinds].sort(() => rng() - 0.5);
+    if (order.length && bag.length > 1 && bag[0] === order[order.length - 1]) bag.push(bag.shift()!);
+    order.push(...bag);
+  }
+  const out: Question[] = [];
+  const prompts = new Set<string>();
+  for (const kind of order.slice(0, count)) {
+    let q: Question | null = null;
+    for (let tries = 0; tries < 8 && (!q || prompts.has(q.prompt)); tries++) q = MAKERS[kind](ctx);
+    if (q && !prompts.has(q.prompt)) {
+      prompts.add(q.prompt);
+      out.push(q);
+    }
+  }
+  return out;
+}

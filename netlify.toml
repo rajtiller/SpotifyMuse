@@ -3,3 +3,8 @@
 [build]
   command = "npx prisma migrate deploy && npm run build"
   publish = ".next"
+
+[build.environment]
+  # The game's room server (Cloudflare Worker), deployed by .github/workflows/deploy-game.yml.
+  # Not a secret: browsers connect to it directly.
+  NEXT_PUBLIC_PARTYKIT_HOST = "spotifymuse-game.raj-tiller-0f6.workers.dev"

@@ -1,0 +1,16 @@
+// The game's room server: a Cloudflare Worker with one Durable Object per room.
+// Deployed by .github/workflows/deploy-game.yml; its address is
+// https://spotifymuse-game.<your-subdomain>.workers.dev
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "spotifymuse-game",
+  "main": "party/server.ts",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": {
+    "bindings": [{ "name": "Main", "class_name": "Main" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Main"] }],
+  // The SpotifyMuse website, which makes the questions and checks answers.
+  "vars": { "SITE_URL": "https://genuine-pasca-52c500.netlify.app" },
+  "observability": { "enabled": true }
+}

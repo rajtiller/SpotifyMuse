@@ -1,0 +1,44 @@
+# Deploys the game's room server (a Cloudflare Worker) when its code changes on main.
+# One-time setup: add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as repository
+# secrets (Settings → Secrets and variables → Actions). Until both exist, the deploy is skipped.
+name: Deploy game server
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "party/**"
+      - "src/game/**"
+      - "wrangler.jsonc"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/deploy-game.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-game
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run tests/game.test.ts
+      - run: npm run typecheck:party
+      - name: Deploy to Cloudflare
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::warning::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secrets are not set, so the deploy was skipped."
+            exit 0
+          fi
+          npm run deploy:party

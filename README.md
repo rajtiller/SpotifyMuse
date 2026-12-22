@@ -12,6 +12,7 @@ SpotifyMuse never makes numbers up. A parser (a free built-in rule-based parser,
 
 - **Natural-language questions**: rankings, single-entity lookups, comparisons, charts by market, chart records, biggest gainers and losers, counts with thresholds, and history.
 - **Streams per year**: “which song got the most streams in 2027?”. kworb publishes no yearly totals, so SpotifyMuse counts them from its daily snapshots, starting Dec 17, 2026. Years before counting began are answered with that year's releases, and the answer says so.
+- **Party game** (`/play`): “Closest Wins”, a multiplayer game. Create a room, share the 3-letter code, and answer free-response questions about real numbers: name a song or artist closest to a target, guess a number, or guess a release year. See [The game](#the-game).
 - **Conversation threads**: follow-ups like “what about the UK?”, “and weekly?” or “what about monthly listeners?” reuse the previous question's plan.
 - **Answer first, then data**: a headline answer, a sortable-looking data table with “explain this number” tooltips on column headers, a bar or line chart, footnotes, any assumptions it made, and source links with the data date.
 - **Clickable entities**: every song and artist links to a detail page (stats, chart positions in every market, chart career, history charts), and has a quick-ask button.
@@ -197,6 +198,25 @@ Ambiguity is handled by stating the assumption in the answer, for example “"Wh
 1. Write a parser in `src/lib/scraper/sources.ts` that returns one of the existing record kinds (or add a kind plus a `case` in `store.ts`). `parseMainTable` maps columns by header name, so column order doesn't matter.
 2. Register it in `buildSources()` with an id, URL and priority.
 3. Add a fixture under `tests/fixtures/` and a test in `tests/parsers.test.ts`.
+
+## The game
+
+“Closest Wins” lives at `/play`. One player creates a room and hosts; others join with the 3-letter code or the invite link (3–12 players works best, but any number from 1 can play). The host picks the number of rounds, the time to answer and the kinds of question.
+
+| Kind | Example | Scored by |
+| --- | --- | --- |
+| Name a song | “Name a song by Sia with as close to 400M streams as you can, without going over.” | Place: 100, 75, 55, 40, 30… |
+| Name an artist | “Name an artist with as close to 25M monthly listeners as you can.” | Place |
+| Guess a number | “How many monthly listeners does Drake have?” | Place, by ratio (10% off is 10% off at any size) |
+| Guess a year | “What year was Levitating by Dua Lipa released?” | Years off: 100, 60, 30, 10 |
+
+Questions are generated from the latest kworb data, mixing the rules: closest either way, “without going over” (anything over scores 0) and “without going under”. Song questions are sometimes limited to an artist or a release year, and sometimes use one day's streams. Exact answers get a 25-point bonus. Songs and artists can be picked from suggestions or typed freely (“Song by Artist” works); the reveal shows what each answer matched, its real number, and the best possible answer.
+
+**How it runs.** Rooms need connections that stay open, which Netlify can't host, so (as in Beyond Balderdash) a Cloudflare Worker runs one Durable Object per room (`party/server.ts`, using `partyserver`). It holds the game state and runs the pure rules in `src/game/`. When a game starts it asks the website for questions (`POST /api/game/questions`), and when a song or artist round ends it sends the answers to be looked up (`POST /api/game/judge`). The website is set in `wrangler.jsonc` as `SITE_URL`; browsers find the Worker through `NEXT_PUBLIC_PARTYKIT_HOST` in `netlify.toml`.
+
+To run it locally, start the site (`npm run dev`) and, in a second terminal, the room server (`npm run party`, on port 1999). Open http://localhost:3000/play in two browsers to play against yourself.
+
+**Deploying the room server.** `.github/workflows/deploy-game.yml` deploys it whenever `party/`, `src/game/` or `wrangler.jsonc` change on `main`. It needs the repository secrets `CLOUDFLARE_API_TOKEN` (an *Edit Cloudflare Workers* token) and `CLOUDFLARE_ACCOUNT_ID`; until both are set, it skips the deploy. Run it once by hand from *Actions → Deploy game server → Run workflow*. If the Worker's address isn't `spotifymuse-game.raj-tiller-0f6.workers.dev`, change `NEXT_PUBLIC_PARTYKIT_HOST` in `netlify.toml`; if the site's address changes, update `SITE_URL` in `wrangler.jsonc`.
 
 ## Deployment
 
