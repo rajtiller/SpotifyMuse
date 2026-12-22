@@ -1,11 +1,13 @@
 import { needsLookup, parseAmount, scoreRound } from "./scoring";
 import {
   DEFAULT_SETTINGS,
+  MAX_ENTRIES,
   MAX_PLAYERS,
   QUESTION_KINDS,
   ROUND_OPTIONS,
   SECONDS_OPTIONS,
   type ActionResult,
+  type Entry,
   type GameAction,
   type GameState,
   type Player,
@@ -86,6 +88,7 @@ export function applyAction(state: GameState, action: GameAction): ActionResult 
       const next: Settings = { ...state.settings };
       if (s.rounds !== undefined && ROUND_OPTIONS.includes(s.rounds)) next.rounds = s.rounds;
       if (s.seconds !== undefined && SECONDS_OPTIONS.includes(s.seconds)) next.seconds = s.seconds;
+      if (typeof s.listMode === "boolean") next.listMode = s.listMode;
       if (Array.isArray(s.kinds)) {
         const kinds = QUESTION_KINDS.map((k) => k.kind).filter((k) => s.kinds!.includes(k));
         if (!kinds.length) return fail("Pick at least one kind of question.");
@@ -136,24 +139,59 @@ export function applyAction(state: GameState, action: GameAction): ActionResult 
     }
 
     case "SUBMIT": {
-      if (state.phase !== "answering") return fail("Answers are closed.");
-      if (!state.players.some((p) => p.id === action.playerId)) return fail("Join the game to answer.");
-      if (state.phaseEndsAt && action.now > state.phaseEndsAt + LATE_MS) return fail("Time's up.");
+      const err = canAnswer(state, action.playerId, action.now);
+      if (err) return fail(err);
       const text = action.text.replace(/\s+/g, " ").trim().slice(0, MAX_ANSWER);
       const q = state.questions[state.roundIndex];
       const submissions = { ...state.submissions };
+      const prev = submissions[action.playerId];
+      const pickId = typeof action.pickId === "string" && action.pickId.length <= 64 ? action.pickId : undefined;
+
+      if (needsLookup(q)) {
+        if (!text) return ok(state);
+        const entry: Entry = { text, pickId };
+        let entries: Entry[] = [entry];
+        if (listing(state)) {
+          const had = prev?.entries ?? [];
+          const key = (e: { text: string; pickId?: string }) => e.pickId ?? e.text.toLowerCase().replace(/[^a-z0-9]+/g, "");
+          if (had.some((e) => key(e) === key(entry))) return fail("That's already on your list.");
+          if (had.length >= MAX_ENTRIES) return fail(`That's the most you can list (${MAX_ENTRIES}).`);
+          entries = [...had, entry];
+        }
+        submissions[action.playerId] = { text, pickId, entries, done: prev?.done, at: action.now };
+        return ok(maybeAdvance({ ...state, submissions }, action.now));
+      }
+
       if (!text) {
         delete submissions[action.playerId];
       } else {
-        let value: number | undefined;
-        if (!needsLookup(q)) {
-          const v = parseAmount(text);
-          if (v == null) return fail(q.unit === "year" ? "Enter a year, like 2019." : "Enter a number, like 1.5B or 850M.");
-          value = v;
-        }
-        const pickId = typeof action.pickId === "string" && action.pickId.length <= 64 ? action.pickId : undefined;
-        submissions[action.playerId] = { text, pickId, value, at: action.now };
+        const v = parseAmount(text);
+        if (v == null) return fail(q.unit === "year" ? "Enter a year, like 2019." : "Enter a number, like 1.5B or 850M.");
+        submissions[action.playerId] = { text, value: v, at: action.now };
       }
+      return ok(maybeAdvance({ ...state, submissions }, action.now));
+    }
+
+    case "REMOVE_ENTRY": {
+      const err = canAnswer(state, action.playerId, action.now);
+      if (err) return fail(err);
+      const prev = state.submissions[action.playerId];
+      if (!prev?.entries || action.index < 0 || action.index >= prev.entries.length) return ok(state);
+      const entries = prev.entries.filter((_, i) => i !== action.index);
+      const submissions = { ...state.submissions };
+      if (entries.length) {
+        const last = entries[entries.length - 1];
+        submissions[action.playerId] = { ...prev, entries, text: last.text, pickId: last.pickId };
+      } else delete submissions[action.playerId];
+      return ok({ ...state, submissions });
+    }
+
+    case "SET_DONE": {
+      const err = canAnswer(state, action.playerId, action.now);
+      if (err) return fail(err);
+      const prev = state.submissions[action.playerId];
+      if (!prev) return fail("Add at least one answer first.");
+      const submissions = { ...state.submissions, [action.playerId]: { ...prev, done: action.done } };
       return ok(maybeAdvance({ ...state, submissions }, action.now));
     }
 
@@ -211,11 +249,28 @@ function withHost(state: GameState): GameState {
   return { ...state, hostId: next?.id ?? state.hostId ?? null };
 }
 
-/** Ends answering early once every connected player has answered. */
+/** Whether this round collects a list of answers (song/artist rounds with listing on). */
+export function listing(state: GameState): boolean {
+  const q = state.questions[state.roundIndex];
+  return !!q && needsLookup(q) && state.settings.listMode;
+}
+
+function canAnswer(state: GameState, playerId: string, now: number): string | null {
+  if (state.phase !== "answering") return "Answers are closed.";
+  if (!state.players.some((p) => p.id === playerId)) return "Join the game to answer.";
+  if (state.phaseEndsAt && now > state.phaseEndsAt + LATE_MS) return "Time's up.";
+  return null;
+}
+
+/**
+ * Ends answering early once every connected player has answered, or, when
+ * listing, once every connected player has pressed "I'm done".
+ */
 function maybeAdvance(state: GameState, now: number): GameState {
   if (state.phase !== "answering") return state;
   const active = state.players.filter((p) => p.isConnected);
-  if (active.length && active.every((p) => state.submissions[p.id])) return endAnswering(state, now);
+  const list = listing(state);
+  if (active.length && active.every((p) => (list ? state.submissions[p.id]?.done : state.submissions[p.id]))) return endAnswering(state, now);
   return state;
 }
 

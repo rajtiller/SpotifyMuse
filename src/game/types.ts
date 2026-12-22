@@ -47,18 +47,34 @@ export interface Question {
   best: { label: string; sub?: string; value: number } | null;
 }
 
-/** What a player typed. `pickId` is set when they chose a suggestion. */
+/** One named song or artist. `pickId` is set when it was chosen from the suggestions. */
+export interface Entry {
+  text: string;
+  pickId?: string;
+}
+
+/** A player's answer this round. */
 export interface Submission {
+  /** Number/year rounds: what they typed. Song/artist rounds: their latest entry. */
   text: string;
   pickId?: string;
   /** Parsed number for number/year rounds. */
   value?: number;
+  /** Song/artist rounds: everything they named (one item unless listing is on). */
+  entries?: Entry[];
+  /** Listing rounds: they pressed "I'm done". */
+  done?: boolean;
   at: number;
 }
+
+/** Most songs/artists one player can list in a round. */
+export const MAX_ENTRIES = 40;
 
 /** The website's lookup of a named song or artist. */
 export interface Resolution {
   playerId: string;
+  /** Which of the player's entries this is. */
+  entry: number;
   found: boolean;
   label?: string;
   sub?: string;
@@ -67,8 +83,21 @@ export interface Resolution {
   problem?: string;
 }
 
+/** One entry of a listing round, as looked up. */
+export interface EntryResult {
+  text: string;
+  label: string | null;
+  sub?: string;
+  value: number | null;
+  off: number | null;
+  valid: boolean;
+  problem?: string;
+}
+
 export interface PlayerResult {
   playerId: string;
+  /** Song/artist rounds: every entry, best first (the scored one is first). */
+  entries?: EntryResult[];
   text: string;
   /** What the answer was read as, e.g. "Blinding Lights — The Weeknd". */
   label: string | null;
@@ -101,9 +130,11 @@ export interface Settings {
   rounds: number;
   seconds: number;
   kinds: QuestionKind[];
+  /** Song/artist rounds: name as many as you can in the time; your best one scores. */
+  listMode: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { rounds: 8, seconds: 45, kinds: ["song", "artist", "number", "year"] };
+export const DEFAULT_SETTINGS: Settings = { rounds: 8, seconds: 45, kinds: ["song", "artist", "number", "year"], listMode: true };
 export const ROUND_OPTIONS = [5, 8, 10, 15];
 export const SECONDS_OPTIONS = [30, 45, 60, 90];
 export const MAX_PLAYERS = 12;
@@ -135,6 +166,8 @@ export type GameAction =
   | { type: "REMOVE_PLAYER"; playerId: string; targetId: string; now: number }
   | { type: "START_GAME"; playerId: string; now: number }
   | { type: "SUBMIT"; playerId: string; text: string; pickId?: string; now: number }
+  | { type: "REMOVE_ENTRY"; playerId: string; index: number; now: number }
+  | { type: "SET_DONE"; playerId: string; done: boolean; now: number }
   | { type: "SKIP_PHASE"; playerId: string; now: number }
   | { type: "NEXT_ROUND"; playerId: string; now: number }
   | { type: "BACK_TO_LOBBY"; playerId: string; now: number }

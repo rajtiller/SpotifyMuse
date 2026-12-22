@@ -8,6 +8,8 @@ export const CLIENT_ACTION_TYPES = [
   "REMOVE_PLAYER",
   "START_GAME",
   "SUBMIT",
+  "REMOVE_ENTRY",
+  "SET_DONE",
   "SKIP_PHASE",
   "NEXT_ROUND",
   "BACK_TO_LOBBY",
@@ -40,7 +42,7 @@ export interface QuestionsResponse {
 }
 export interface ResolveRequest {
   question: Question;
-  guesses: { playerId: string; text: string; pickId?: string }[];
+  guesses: { playerId: string; entry: number; text: string; pickId?: string }[];
 }
 export interface ResolveResponse {
   resolutions: Resolution[];

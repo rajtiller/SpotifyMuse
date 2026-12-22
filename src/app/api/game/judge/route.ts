@@ -18,8 +18,10 @@ const Body = z.object({
       .nullable(),
   }).passthrough(),
   guesses: z
-    .array(z.object({ playerId: z.string().max(64), text: z.string().max(200), pickId: z.string().max(64).optional() }))
-    .max(20),
+    .array(
+      z.object({ playerId: z.string().max(64), entry: z.number().int().min(0).max(100), text: z.string().max(200), pickId: z.string().max(64).optional() }),
+    )
+    .max(600),
 });
 
 /** Called by the game's room server: looks up the songs or artists players named. */

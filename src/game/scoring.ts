@@ -1,4 +1,4 @@
-import type { PlayerResult, Question, Resolution, Submission } from "./types";
+import type { EntryResult, PlayerResult, Question, Resolution, Submission } from "./types";
 
 /** Points by finishing place in rank-scored rounds; ties share the better place. */
 export const RANK_POINTS = [100, 75, 55, 40, 30, 20, 15, 10];
@@ -58,29 +58,48 @@ export function scoreRound(
   playerIds: string[],
 ): PlayerResult[] {
   const target = q.kind === "song" || q.kind === "artist" ? q.target : q.answer;
-  const byPlayer = new Map((resolutions ?? []).map((r) => [r.playerId, r]));
+
+  const judged = new Map((resolutions ?? []).map((r) => [`${r.playerId}:${r.entry}`, r]));
+
+  /** Checks one named song/artist against the target. */
+  const checkEntry = (playerId: string, i: number, text: string): EntryResult => {
+    const e: EntryResult = { text, label: null, value: null, off: null, valid: false };
+    if (target == null) return { ...e, problem: "This round couldn't be scored" };
+    if (!resolutions) return { ...e, problem: "Answers couldn't be checked this round" };
+    const r = judged.get(`${playerId}:${i}`);
+    if (!r?.found) return { ...e, problem: r?.problem ?? "Not found in kworb's lists" };
+    e.label = r.label ?? null;
+    e.sub = r.sub;
+    e.value = r.value ?? null;
+    if (r.problem) return { ...e, problem: r.problem };
+    if (r.value == null) return { ...e, problem: "No number for it" };
+    e.off = distance(q, r.value, target);
+    if (!sideOk(q, r.value, target)) return { ...e, problem: q.mode === "under" ? "Went over" : "Came in under" };
+    return { ...e, valid: true };
+  };
 
   const results: PlayerResult[] = playerIds.map((playerId) => {
     const sub = submissions[playerId];
     const base: PlayerResult = { playerId, text: sub?.text ?? "", label: null, value: null, off: null, valid: false, rank: null, points: 0, exact: false };
+
+    if (needsLookup(q)) {
+      const list = sub?.entries ?? (sub?.text.trim() ? [{ text: sub.text, pickId: sub.pickId }] : []);
+      if (!list.length) return { ...base, problem: "No answer" };
+      // Best first: valid ones by distance, then near misses (wrong side) by distance, then the rest.
+      const order = (e: EntryResult) => (e.valid ? 0 : e.off != null ? 1 : 2);
+      const entries = list
+        .map((x, i) => checkEntry(playerId, i, x.text))
+        .sort((a, b) => order(a) - order(b) || (a.off ?? Infinity) - (b.off ?? Infinity));
+      const best = entries[0];
+      const exact = best.valid && best.off != null && best.off < 1e-9;
+      return { ...base, entries, text: best.text, label: best.label, sub: best.sub, value: best.value, off: best.off, valid: best.valid, problem: best.problem, exact };
+    }
+
     if (!sub || !sub.text.trim()) return { ...base, problem: "No answer" };
     if (target == null) return { ...base, problem: "This round couldn't be scored" };
-
-    let value: number | undefined;
-    if (needsLookup(q)) {
-      const r = byPlayer.get(playerId);
-      if (!resolutions) return { ...base, problem: "Answers couldn't be checked this round" };
-      if (!r?.found) return { ...base, problem: r?.problem ?? "Not found in kworb's lists" };
-      base.label = r.label ?? null;
-      base.sub = r.sub;
-      base.value = r.value ?? null;
-      if (r.problem) return { ...base, problem: r.problem };
-      value = r.value;
-    } else {
-      value = sub.value ?? parseAmount(sub.text) ?? undefined;
-      base.value = value ?? null;
-      base.label = value != null ? fmtAmount(value, q.unit) : null;
-    }
+    const value = sub.value ?? parseAmount(sub.text) ?? undefined;
+    base.value = value ?? null;
+    base.label = value != null ? fmtAmount(value, q.unit) : null;
     if (value == null) return { ...base, problem: "Not a number" };
     const off = distance(q, value, target);
     const exact = q.unit === "year" || q.unit === "songs" ? value === target : off < 1e-9;

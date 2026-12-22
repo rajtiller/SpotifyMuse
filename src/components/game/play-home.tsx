@@ -118,7 +118,7 @@ export function PlayHome() {
         <h2 className="mb-1 font-semibold text-foreground">How to play</h2>
         <ol className="list-decimal space-y-1 pl-5">
           <li>Each round asks something about real Spotify numbers, like “Name a song with as close to 2B streams as you can”.</li>
-          <li>Everyone types an answer privately before the timer runs out: a song, an artist, a number or a year.</li>
+          <li>Everyone answers privately before the timer runs out. For songs and artists you can list as many as you like, and only your best one counts.</li>
           <li>Answers are looked up in kworb.net&apos;s data. Usually the closest answer wins the most points (100, 75, 55…); year rounds score by how close you are.</li>
           <li>Some rounds say “without going over” or “without going under”: land on the wrong side and you score nothing.</li>
         </ol>

@@ -14,20 +14,31 @@ export function splitSongGuess(text: string): { title: string; artist: string | 
   return { title: text.trim(), artist: null };
 }
 
-export async function judge(q: Question, guesses: { playerId: string; text: string; pickId?: string }[]): Promise<Resolution[]> {
+type Guess = { playerId: string; entry: number; text: string; pickId?: string };
+type Found = Omit<Resolution, "entry">;
+
+export async function judge(q: Question, guesses: Guess[]): Promise<Resolution[]> {
   const pool = await getPool();
   const out: Resolution[] = [];
+  // The same name typed by several players is looked up once.
+  const memo = new Map<string, Found>();
   for (const g of guesses) {
+    const key = `${g.pickId ?? ""}|${g.text.toLowerCase().trim()}`;
     try {
-      out.push(q.kind === "artist" ? await judgeArtist(q, g, pool) : await judgeSong(q, g, pool));
+      let r = memo.get(key);
+      if (!r) {
+        r = q.kind === "artist" ? await judgeArtist(q, g, pool) : await judgeSong(q, g, pool);
+        memo.set(key, r);
+      }
+      out.push({ ...r, playerId: g.playerId, entry: g.entry });
     } catch {
-      out.push({ playerId: g.playerId, found: false, problem: "Couldn't look this up" });
+      out.push({ playerId: g.playerId, entry: g.entry, found: false, problem: "Couldn't look this up" });
     }
   }
   return out;
 }
 
-async function judgeSong(q: Question, g: { playerId: string; text: string; pickId?: string }, pool: Awaited<ReturnType<typeof getPool>>): Promise<Resolution> {
+async function judgeSong(q: Question, g: { playerId: string; text: string; pickId?: string }, pool: Awaited<ReturnType<typeof getPool>>): Promise<Found> {
   const value = (t: PoolTrack) => (q.unit === "daily streams" ? t.daily : t.total);
   let track = g.pickId ? pool.trackById.get(g.pickId) : undefined;
   let nearMiss: { title: string; artistName: string } | null = null;
@@ -52,7 +63,7 @@ async function judgeSong(q: Question, g: { playerId: string; text: string; pickI
       : { playerId: g.playerId, found: false, problem: "Couldn't find that song" };
   }
   const v = value(track);
-  const res: Resolution = { playerId: g.playerId, found: true, label: track.title, sub: track.artistName, value: v ?? undefined };
+  const res: Found = { playerId: g.playerId, found: true, label: track.title, sub: track.artistName, value: v ?? undefined };
   if (v == null) res.problem = "kworb has no daily count for it";
   else if (q.constraint?.artistId && !track.artistIds.includes(q.constraint.artistId)) res.problem = `Not by ${q.constraint.artistName}`;
   else if (q.constraint?.year && track.year !== q.constraint.year) {
@@ -61,7 +72,7 @@ async function judgeSong(q: Question, g: { playerId: string; text: string; pickI
   return res;
 }
 
-async function judgeArtist(q: Question, g: { playerId: string; text: string; pickId?: string }, pool: Awaited<ReturnType<typeof getPool>>): Promise<Resolution> {
+async function judgeArtist(q: Question, g: { playerId: string; text: string; pickId?: string }, pool: Awaited<ReturnType<typeof getPool>>): Promise<Found> {
   let artist = g.pickId ? pool.artistById.get(g.pickId) : undefined;
   if (!artist) {
     const m = (await findArtists(g.text, 3)).find((x) => x.score >= THRESHOLD);

@@ -20,15 +20,19 @@ export function GuessInput({
   question,
   initial,
   disabled,
+  listing = false,
   onSubmit,
 }: {
   question: PublicQuestion;
   initial: { text: string; pickId?: string } | null;
   disabled: boolean;
+  /** Each answer is added to a list, and the box clears for the next one. */
+  listing?: boolean;
   onSubmit: (text: string, pickId?: string) => void;
 }) {
-  const [text, setText] = useState(initial?.text ?? "");
-  const [pickId, setPickId] = useState<string | undefined>(initial?.pickId);
+  const [text, setText] = useState(listing ? "" : (initial?.text ?? ""));
+  const [pickId, setPickId] = useState<string | undefined>(listing ? undefined : initial?.pickId);
+  const inputRef = useRef<HTMLInputElement>(null);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -36,8 +40,8 @@ export function GuessInput({
   const seq = useRef(0);
 
   useEffect(() => {
-    setText(initial?.text ?? "");
-    setPickId(initial?.pickId);
+    setText(listing ? "" : (initial?.text ?? ""));
+    setPickId(listing ? undefined : initial?.pickId);
     // Only when the question changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [question.id]);
@@ -61,14 +65,27 @@ export function GuessInput({
   }, [text, named, pickId, question.kind]);
 
   const parsed = named ? null : parseAmount(text);
-  const submitted = initial?.text === text.trim() && (initial?.pickId ?? undefined) === pickId;
+  const submitted = !listing && initial?.text === text.trim() && (initial?.pickId ?? undefined) === pickId;
+
+  /** Sends an answer; when listing, clears the box for the next one. */
+  const send = (value: string, id?: string) => {
+    onSubmit(value, id);
+    if (listing) {
+      setText("");
+      setPickId(undefined);
+      setSuggestions([]);
+      setActive(-1);
+      inputRef.current?.focus();
+    }
+  };
 
   const choose = (s: Suggestion) => {
     const value = s.sub ? `${s.label} by ${s.sub}` : s.label;
+    setOpen(false);
+    if (listing) return send(value, s.id);
     setText(value);
     setPickId(s.id);
-    setOpen(false);
-    onSubmit(value, s.id);
+    send(value, s.id);
   };
 
   return (
@@ -78,12 +95,13 @@ export function GuessInput({
         e.preventDefault();
         if (open && active >= 0 && suggestions[active]) return choose(suggestions[active]);
         if (!text.trim()) return;
-        setOpen(false);
-        onSubmit(text.trim(), pickId);
+        if (!listing) setOpen(false);
+        send(text.trim(), pickId);
       }}
     >
       <div className="flex gap-2">
         <input
+          ref={inputRef}
           autoFocus
           value={text}
           disabled={disabled}
@@ -115,7 +133,7 @@ export function GuessInput({
           className="h-12 w-full min-w-0 rounded-md border bg-background px-3 text-lg outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
         />
         <Button type="submit" size="lg" className="h-12" disabled={disabled || !text.trim() || submitted || (!named && parsed == null)}>
-          {submitted ? "Locked in" : initial ? "Change" : "Lock in"}
+          {listing ? "Add" : submitted ? "Locked in" : initial ? "Change" : "Lock in"}
         </Button>
       </div>
       {open && suggestions.length > 0 && (
@@ -139,9 +157,11 @@ export function GuessInput({
       )}
       <p className="min-h-5 text-sm text-muted-foreground">
         {named
-          ? pickId
-            ? "Picked from the list."
-            : "Pick from the list, or type “Song by Artist”."
+          ? listing
+            ? "Press Enter or pick a suggestion to add it, then keep going."
+            : pickId
+              ? "Picked from the list."
+              : "Pick from the list, or type “Song by Artist”."
           : text.trim()
             ? parsed == null
               ? question.unit === "year"
@@ -149,7 +169,7 @@ export function GuessInput({
                 : "Use a number like 1.5B, 850M or 2,100,000."
               : `Reads as ${question.unit === "year" ? parsed : `${parsed.toLocaleString("en-US")} (${fmtAmount(parsed)})`}`
             : ""}
-        {initial && !submitted && text.trim() && " · Not locked in yet."}
+        {!listing && initial && !submitted && text.trim() && " · Not locked in yet."}
       </p>
     </form>
   );

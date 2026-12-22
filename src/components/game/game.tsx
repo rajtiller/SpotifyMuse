@@ -112,7 +112,15 @@ function Scoreboard({ view, act }: { view: PlayerView; act: (a: { type: GameActi
               {!p.isConnected && <span className="text-xs text-muted-foreground"> · away</span>}
             </span>
             {showAnswered &&
-              (p.answered ? <Check className="size-4 text-positive" aria-label="Answered" /> : <span className="text-xs text-muted-foreground">thinking…</span>)}
+              (view.listing ? (
+                <span className={cn("flex items-center gap-1 text-xs", p.done ? "text-positive" : "text-muted-foreground")}>
+                  {p.count} listed{p.done && <Check className="size-3.5" aria-label="Done" />}
+                </span>
+              ) : p.answered ? (
+                <Check className="size-4 text-positive" aria-label="Answered" />
+              ) : (
+                <span className="text-xs text-muted-foreground">thinking…</span>
+              ))}
             {view.phase !== "lobby" && <span className="font-mono tabular-nums">{p.score}</span>}
             {view.phase === "lobby" && view.isHost && p.id !== view.viewerId && (
               <button aria-label={`Remove ${p.name}`} className="text-muted-foreground hover:text-negative" onClick={() => act({ type: "REMOVE_PLAYER", targetId: p.id })}>
@@ -156,6 +164,17 @@ function Lobby({ view, act }: { view: PlayerView; act: Act }) {
           </Choice>
         ))}
       </Setting>
+      <Setting label="Song and artist rounds">
+        <Choice on={s.listMode} disabled={!view.isHost} onClick={() => act({ type: "UPDATE_SETTINGS", settings: { listMode: true } })}>
+          List as many as you can
+        </Choice>
+        <Choice on={!s.listMode} disabled={!view.isHost} onClick={() => act({ type: "UPDATE_SETTINGS", settings: { listMode: false } })}>
+          One answer each
+        </Choice>
+      </Setting>
+      {s.listMode && (
+        <p className="-mt-4 text-sm text-muted-foreground">Name songs or artists until time runs out. Only your best one is scored.</p>
+      )}
       <div>
         <p className="mb-2 text-sm font-medium">Questions</p>
         <div className="grid gap-2 sm:grid-cols-2">
@@ -246,20 +265,66 @@ function QuestionHeader({ q }: { q: Pick<Question, "kind" | "prompt" | "rule" | 
 
 function Answering({ view, act, now }: { view: PlayerView; act: Act; now: number }) {
   const q = view.question!;
-  const answered = view.players.filter((p) => p.isConnected && p.answered).length;
-  const total = view.players.filter((p) => p.isConnected).length;
+  const active = view.players.filter((p) => p.isConnected);
+  const answered = active.filter((p) => (view.listing ? p.done : p.answered)).length;
   const timeUp = view.phaseEndsAt != null && now >= view.phaseEndsAt;
+  const mine = view.mySubmission;
   return (
     <Card className="flex flex-col gap-6 p-6">
       <QuestionHeader q={q} />
+      {view.listing && (
+        <p className="-mt-3 rounded-md bg-primary/10 px-3 py-2 text-sm">
+          <span className="font-medium">List as many as you can.</span> Only your best answer is scored, so more answers means more chances.
+        </p>
+      )}
       {view.isPlayer ? (
-        <GuessInput question={q} initial={view.mySubmission} disabled={timeUp} onSubmit={(text, pickId) => act({ type: "SUBMIT", text, pickId })} />
+        <>
+          <GuessInput
+            question={q}
+            initial={mine}
+            listing={view.listing}
+            disabled={timeUp || (view.listing && !!mine?.done)}
+            onSubmit={(text, pickId) => act({ type: "SUBMIT", text, pickId })}
+          />
+          {view.listing && (
+            <div className="flex flex-col gap-3">
+              {mine?.entries.length ? (
+                <ol className="flex flex-wrap gap-2">
+                  {mine.entries.map((e, i) => (
+                    <li key={`${i}-${e.text}`} className="flex items-center gap-1 rounded-full border bg-muted py-1 pr-1.5 pl-3 text-sm">
+                      <span className="max-w-64 truncate">{e.text}</span>
+                      {!timeUp && !mine.done && (
+                        <button aria-label={`Remove ${e.text}`} className="rounded-full p-0.5 text-muted-foreground hover:text-negative" onClick={() => act({ type: "REMOVE_ENTRY", index: i })}>
+                          <X className="size-3.5" />
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="text-sm text-muted-foreground">Your list is empty.</p>
+              )}
+              <div className="flex items-center gap-3">
+                <span className="text-sm text-muted-foreground">
+                  {mine?.entries.length ?? 0} on your list
+                </span>
+                {mine && !timeUp && (
+                  <Button variant={mine.done ? "outline" : "secondary"} size="sm" onClick={() => act({ type: "SET_DONE", done: !mine.done })}>
+                    {mine.done ? "Keep adding" : "I'm done"}
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+        </>
       ) : (
         <p className="text-muted-foreground">You&apos;re watching this round.</p>
       )}
       <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-sm text-muted-foreground">
         <span>
-          {answered} of {total} answered. You can change your answer until time runs out.
+          {view.listing
+            ? `${answered} of ${active.length} done. The round ends when everyone is done or time runs out.`
+            : `${answered} of ${active.length} answered. You can change your answer until time runs out.`}
         </span>
         {view.isHost && (
           <Button variant="outline" size="sm" onClick={() => act({ type: "SKIP_PHASE" })}>
@@ -351,7 +416,7 @@ function ResultsTable({ view, q, results }: { view: PlayerView; q: Question; res
     <Card className="overflow-hidden">
       <ul className="divide-y">
         {results.map((r) => (
-          <li key={r.playerId} className={cn("flex items-center gap-3 px-4 py-3", r.playerId === view.viewerId && "bg-accent")}>
+          <li key={r.playerId} className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3", r.playerId === view.viewerId && "bg-accent")}>
             <span className="w-7 text-center font-mono text-sm text-muted-foreground">{r.rank ? `#${r.rank}` : "–"}</span>
             <div className="min-w-0 flex-1">
               <p className="font-medium">{name(r.playerId)}</p>
@@ -380,10 +445,37 @@ function ResultsTable({ view, q, results }: { view: PlayerView; q: Question; res
             <span className={cn("w-14 text-right font-mono text-lg font-semibold tabular-nums", r.points ? "text-primary" : "text-muted-foreground")}>
               +{r.points}
             </span>
+            {r.entries && r.entries.length > 1 && <OtherEntries q={q} r={r} />}
           </li>
         ))}
       </ul>
     </Card>
+  );
+}
+
+/** The rest of a player's list, best first, under their scored answer. */
+function OtherEntries({ q, r }: { q: Question; r: PlayerResult }) {
+  const rest = r.entries!.slice(1);
+  return (
+    <details className="w-full pl-10 text-sm">
+      <summary className="cursor-pointer text-muted-foreground select-none hover:text-foreground">
+        {rest.length} more answer{rest.length === 1 ? "" : "s"}
+      </summary>
+      <ul className="mt-1.5 flex flex-col gap-1">
+        {rest.map((e, i) => (
+          <li key={i} className="flex gap-2">
+            <span className="min-w-0 flex-1 truncate">
+              {e.label ?? `“${e.text}”`}
+              {e.sub && <span className="text-muted-foreground"> by {e.sub}</span>}
+              {e.value != null && <span className="text-muted-foreground tabular-nums"> · {fmtInt(e.value)}</span>}
+            </span>
+            <span className={cn("shrink-0", e.valid ? "text-muted-foreground" : "text-negative")}>
+              {e.valid ? offText(q, { ...r, value: e.value, exact: false }) : e.problem}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

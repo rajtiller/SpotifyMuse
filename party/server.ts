@@ -144,7 +144,9 @@ export class Main extends Server<Env> {
       if (this.pending === key) return;
       this.pending = key;
       const roundIndex = g.roundIndex;
-      const guesses = Object.entries(g.submissions).map(([playerId, s]) => ({ playerId, text: s.text, pickId: s.pickId }));
+      const guesses = Object.entries(g.submissions).flatMap(([playerId, s]) =>
+        (s.entries ?? [{ text: s.text, pickId: s.pickId }]).map((e, entry) => ({ playerId, entry, text: e.text, pickId: e.pickId })),
+      );
       void this.post<ResolveResponse>("/api/game/judge", { question: g.questions[roundIndex], guesses })
         .then((r) => this.apply({ type: "RESOLVED", gameId: g.gameId, roundIndex, resolutions: r.resolutions, now: Date.now() }))
         .catch(() => this.apply({ type: "RESOLVED", gameId: g.gameId, roundIndex, resolutions: null, now: Date.now() }))

@@ -72,9 +72,9 @@ describe("scoreRound", () => {
       song,
       { a: { text: "x", at: 0 }, b: { text: "y", at: 0 }, c: { text: "z", at: 0 } },
       [
-        { playerId: "a", found: true, label: "A", value: 2.1e9 },
-        { playerId: "b", found: true, label: "B", value: 1.9e9 },
-        { playerId: "c", found: false, problem: "Couldn't find that song" },
+        { playerId: "a", entry: 0, found: true, label: "A", value: 2.1e9 },
+        { playerId: "b", entry: 0, found: true, label: "B", value: 1.9e9 },
+        { playerId: "c", entry: 0, found: false, problem: "Couldn't find that song" },
       ],
       ["a", "b", "c"],
     );
@@ -131,7 +131,7 @@ describe("engine", () => {
     s = run(s, { type: "SUBMIT", playerId: "h", text: "Some Song", pickId: "id1", now: t + 7 }, { type: "TICK", now: t + 999_999 });
     expect(s.phase).toBe("judging");
     expect(run(s, { type: "RESOLVED", gameId: s.gameId - 1, roundIndex: 1, resolutions: [], now: t }).phase).toBe("judging");
-    s = run(s, { type: "RESOLVED", gameId: s.gameId, roundIndex: 1, resolutions: [{ playerId: "h", found: true, label: "Some Song", value: 9e8 }], now: t + 8 });
+    s = run(s, { type: "RESOLVED", gameId: s.gameId, roundIndex: 1, resolutions: [{ playerId: "h", entry: 0, found: true, label: "Some Song", value: 9e8 }], now: t + 8 });
     expect(s.phase).toBe("reveal");
     expect(s.history[1].results[0]).toMatchObject({ playerId: "h", rank: 1, points: 100 });
     s = run(s, { type: "NEXT_ROUND", playerId: "h", now: t + 9 });
@@ -142,6 +142,50 @@ describe("engine", () => {
     const s = started();
     expect(applyAction(s, { type: "SUBMIT", playerId: "h", text: "a lot", now: t + 5 }).ok).toBe(false);
     expect(applyAction(s, { type: "SUBMIT", playerId: "h", text: "5M", now: t + 3 + 46_000 }).ok).toBe(false);
+  });
+
+  it("collects a list in song rounds, scores the best, and ends when everyone is done", () => {
+    let s = started();
+    s = run(s, { type: "SKIP_PHASE", playerId: "h", now: t + 5 }, { type: "NEXT_ROUND", playerId: "h", now: t + 6 });
+    expect(s.settings.listMode).toBe(true);
+    s = run(
+      s,
+      { type: "SUBMIT", playerId: "h", text: "Far Song", now: t + 7 },
+      { type: "SUBMIT", playerId: "h", text: "Close Song", pickId: "c1", now: t + 8 },
+      { type: "SUBMIT", playerId: "h", text: "Typo", now: t + 9 },
+      { type: "REMOVE_ENTRY", playerId: "h", index: 2, now: t + 10 },
+    );
+    expect(applyAction(s, { type: "SUBMIT", playerId: "h", text: "far song!", now: t + 11 }).ok).toBe(false); // duplicate
+    expect(s.submissions.h.entries?.map((e) => e.text)).toEqual(["Far Song", "Close Song"]);
+    expect(viewFor(s, "p").players.find((p) => p.id === "h")).toMatchObject({ count: 2, done: false });
+    expect(JSON.stringify(viewFor(s, "p"))).not.toContain("Close Song");
+    s = run(s, { type: "SUBMIT", playerId: "p", text: "Pat Song", now: t + 12 }, { type: "SET_DONE", playerId: "h", done: true, now: t + 13 });
+    expect(s.phase).toBe("answering"); // Pat isn't done yet
+    s = run(s, { type: "SET_DONE", playerId: "p", done: true, now: t + 14 });
+    expect(s.phase).toBe("judging");
+    s = run(s, {
+      type: "RESOLVED",
+      gameId: s.gameId,
+      roundIndex: 1,
+      resolutions: [
+        { playerId: "h", entry: 0, found: true, label: "Far Song", value: 3e9 },
+        { playerId: "h", entry: 1, found: true, label: "Close Song", value: 1.02e9 },
+        { playerId: "p", entry: 0, found: true, label: "Pat Song", value: 8e8 },
+      ],
+      now: t + 15,
+    });
+    const [hr, pr] = s.history[1].results;
+    expect(hr).toMatchObject({ playerId: "h", label: "Close Song", rank: 1, points: 100 });
+    expect(hr.entries?.map((e) => e.label)).toEqual(["Close Song", "Far Song"]);
+    expect(pr).toMatchObject({ playerId: "p", rank: 2, points: 75 });
+  });
+
+  it("keeps one answer per player when listing is off", () => {
+    let s = run(createGame("ABC"), { type: "JOIN", playerId: "h", name: "Host", now: t });
+    s = run(s, { type: "UPDATE_SETTINGS", playerId: "h", settings: { listMode: false }, now: t }, { type: "START_GAME", playerId: "h", now: t });
+    s = run(s, { type: "QUESTIONS_LOADED", gameId: s.gameId, questions: [q({ kind: "song", target: 1e9, answer: null })], now: t });
+    s = run(s, { type: "JOIN", playerId: "p", name: "Pat", now: t }, { type: "SUBMIT", playerId: "h", text: "One", now: t + 1 }, { type: "SUBMIT", playerId: "h", text: "Two", now: t + 2 });
+    expect(s.submissions.h.entries?.map((e) => e.text)).toEqual(["Two"]);
   });
 
   it("passes hosting on when the host leaves", () => {
