@@ -39,6 +39,7 @@ SpotifyMuse never makes numbers up. A parser (a free built-in rule-based parser,
 - What are the oldest songs with over a billion streams? · Most streamed songs from 2016 · Biggest 80s songs
 - Which song got the most streams in 2027? · How many streams did Blinding Lights get in 2027? · Taylor Swift's most streamed songs in 2027
 - How many songs from 2024 have over 1 billion streams? · When was Blinding Lights released?
+- What is Korn's 10th most streamed song? · Who is the 5th most streamed artist? · Number 5 song in the US
 - What are the most streamed albums? · Taylor Swift's most streamed album
 
 ## Quick start
@@ -155,6 +156,7 @@ src/lib/query/
   plan.ts                QueryPlan schema (intents, metrics, filters)
   llm-parser.ts          Claude → QueryPlan
   rule-parser.ts         Regex/heuristic → QueryPlan (fallback, no key needed)
+  artist-songs.ts        All of an artist's songs, merged from the all-time and release-year lists
   resolve.ts             Fuzzy song/artist name resolution with popularity tie-breaks
   execute.ts             One function per intent; composes grounded answers
   index.ts               ask(): parse → execute, with caching

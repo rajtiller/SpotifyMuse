@@ -108,13 +108,13 @@ export default async function ArtistPage({ params }: { params: Promise<{ id: str
             ]}
             rows={d.songs.map((s, i) => ({
               rank: i + 1,
-              track: { kind: "track", id: s.trackId, label: s.track.title, sub: s.track.artistName },
-              total: s.totalStreams,
-              daily: s.dailyStreams,
+              track: { kind: "track", id: s.id, label: s.title, sub: s.artistName },
+              total: s.total,
+              daily: s.daily,
             }))}
           />
         ) : (
-          <p className="text-sm text-muted-foreground">None of {artist.name}&apos;s songs are in kworb&apos;s all-time most-streamed list.</p>
+          <p className="text-sm text-muted-foreground">None of {artist.name}&apos;s songs are in kworb&apos;s most-streamed lists.</p>
         )}
       </section>
       <p className="text-xs text-muted-foreground">Data from kworb.net{d.dates.tDate ? ` as of ${fmtDate(d.dates.tDate)}` : ""}.</p>

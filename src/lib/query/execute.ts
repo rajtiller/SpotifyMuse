@@ -8,6 +8,7 @@ import { countryName, marketPhrase } from "@/lib/countries";
 import { fmtCompact, fmtDate, fmtInt, fmtPct, fmtSigned, ordinal } from "@/lib/format";
 import { nameKey } from "@/lib/text";
 import type { QueryPlan } from "./plan";
+import { artistSongs } from "./artist-songs";
 import { findArtists, findTracks, type ArtistMatch, type TrackMatch } from "./resolve";
 import type { Answer, Cell, ChartSpec, Column, EntityRef, Source } from "./types";
 
@@ -177,6 +178,7 @@ async function topTracks(plan: QueryPlan): Promise<Partial_> {
   if (plan.filters.artist) {
     artist = await resolveArtist(plan.filters.artist, out);
     if (!artist) return notFound(out, `I couldn't find an artist called “${plan.filters.artist}” in the data.`);
+    if (date === dates[0]) return topTracksByArtist(plan, artist, date, out);
     where.trackId = { in: await artistTrackIds(artist.id) };
   }
   if (plan.filters.minStreams != null) where.totalStreams = { gte: plan.filters.minStreams };
@@ -190,9 +192,8 @@ async function topTracks(plan: QueryPlan): Promise<Partial_> {
   }
 
   // Overall all-time rank for each row.
-  const ranks = await Promise.all(
-    rows.map((r) => prisma.trackStat.count({ where: { date, totalStreams: { gt: r.totalStreams } } }).then((n) => n + 1)),
-  );
+  const totals = (await prisma.trackStat.findMany({ where: { date }, select: { totalStreams: true } })).map((r) => r.totalStreams);
+  const ranks = rows.map((r) => totals.filter((t) => t > r.totalStreams).length + 1);
 
   const top = rows[0];
   const what = metric === "daily_streams" ? "daily streams" : "all-time streams";
@@ -229,6 +230,59 @@ async function topTracks(plan: QueryPlan): Promise<Partial_> {
     `How many streams does ${top.track.title} have?`,
     artist ? `Show ${artist.name}'s monthly listeners over time` : "Which song gets the most daily streams right now?",
     artist ? `How many songs does ${artist.name} have on the global chart?` : "How many songs have over 3 billion streams?",
+  ];
+  return out;
+}
+
+/** An artist's songs, ranked from every list kworb publishes (its all-time list alone stops at 2,500 songs). */
+async function topTracksByArtist(plan: QueryPlan, artist: ArtistMatch, date: string, out: Partial_): Promise<Partial_> {
+  const daily = plan.metric === "daily_streams";
+  const { minStreams, maxStreams } = plan.filters;
+  const value = (s: { total: number; daily: number | null }) => (daily ? s.daily : s.total);
+  const found = await artistSongs(artist.id);
+  const all = found.songs
+    .filter((s) => (minStreams == null || s.total >= minStreams) && (maxStreams == null || s.total <= maxStreams) && value(s) != null)
+    .sort((x, y) => (plan.order === "asc" ? value(x)! - value(y)! : value(y)! - value(x)!));
+  const rows = all.slice(0, plan.limit);
+  if (!rows.length) return notFound(out, `None of ${artist.name}'s songs are in kworb's most-streamed lists${minStreams != null || maxStreams != null ? " with that many streams" : " yet"}.`);
+  if (rows.some((r) => r.release)) {
+    out.sources.push(...dedupeSources(rows.flatMap((r) => (r.release ? [SRC.released(r.release.from, r.release.to)] : []))).slice(0, 4));
+  }
+  if (!rows.some((r) => r.allTime)) out.sources = out.sources.filter((s) => s.url !== SRC.songs.url);
+
+  const top = rows[0];
+  const what = daily ? "daily streams" : "all-time streams";
+  out.headline =
+    plan.order === "asc"
+      ? `${artist.name}'s ${rows.length === 1 ? "song" : `${rows.length} songs`} with the fewest ${what} in kworb's lists, starting with ${b(top.title)} at ${b(fmtInt(value(top)))}.`
+      : plan.singular || rows.length === 1
+        ? daily
+          ? `${artist.name}'s most-streamed song right now is ${b(top.title)}, with ${b(fmtInt(top.daily))} streams on ${fmtDate(date)}.`
+          : `${artist.name}'s most-streamed song on Spotify is ${b(top.title)} with ${b(fmtInt(top.total))} streams${top.daily ? `, adding ${b(fmtInt(top.daily))} on ${fmtDate(date)}` : ""}.`
+        : `Here are ${artist.name}'s top ${rows.length} songs by ${what}. ${b(top.title)} leads with ${b(fmtInt(value(top)))}.`;
+  if (all.length > rows.length) out.details.push(`${artist.name} has ${fmtInt(all.length)} songs in kworb's lists; showing ${rows.length}.`);
+  // Each release-year list stops at 1,000 songs, so an artist's smaller songs can be missing.
+  if (!daily && plan.order === "desc" && (plan.singular ? top : rows.at(-1)!).total < found.completeAbove) {
+    out.assumptions.push(
+      `kworb's lists can leave out songs with fewer than about ${fmtCompact(found.completeAbove, 0)} streams, so places below that are among the songs listed and could be slightly off.`,
+    );
+  }
+  out.table = {
+    columns: [
+      COL.rank("#", `Place among ${artist.name}'s songs.`),
+      COL.track(),
+      COL.total(date),
+      COL.daily(date),
+      { key: "allTime", label: "All-time #", format: "rank", hint: "Position in kworb's all-time list, which stops at Spotify's top 2,500 songs." },
+    ],
+    rows: rows.map((r, i) => ({ rank: i + 1, track: trackRef(r.id, r.title, r.artistName), total: r.total, daily: r.daily, allTime: r.allTime })),
+  };
+  out.chart = barChart(daily ? "Daily streams" : "All-time streams", rows.slice(0, 15).map((r) => ({ name: r.title, value: value(r) })));
+  out.footnotes.push("Covers kworb's all-time top songs and its lists by release year (songs with over 100 million streams), not every song on Spotify.");
+  out.suggestions = [
+    `How many streams does ${top.title} have?`,
+    `Show ${artist.name}'s monthly listeners over time`,
+    `How many songs does ${artist.name} have on the global chart?`,
   ];
   return out;
 }
@@ -725,17 +779,7 @@ async function artistStatsInner(plan: QueryPlan): Promise<Partial_> {
 async function topSongsFor(artistId: string, limit: number) {
   const date = (await datesFor("trackStat"))[0];
   if (!date) return { date: null, rows: [] };
-  const ids = await artistTrackIds(artistId);
-  const stats = await prisma.trackStat.findMany({
-    where: { date, trackId: { in: ids } },
-    orderBy: { totalStreams: "desc" },
-    take: limit,
-    include: { track: true },
-  });
-  return {
-    date,
-    rows: stats.map((s) => ({ id: s.trackId, title: s.track.title, artistName: s.track.artistName, total: s.totalStreams, daily: s.dailyStreams })),
-  };
+  return { date, rows: (await artistSongs(artistId)).songs.slice(0, limit) };
 }
 
 async function compare(plan: QueryPlan): Promise<Partial_> {
@@ -1230,13 +1274,13 @@ async function count(plan: QueryPlan): Promise<Partial_> {
     }
     const date = (await datesFor("trackStat"))[0];
     if (!date) return noData(out, "the all-time songs list");
-    const ids = await artistTrackIds(a.id);
-    const n = await prisma.trackStat.count({ where: { date, trackId: { in: ids } } });
-    const over1b = await prisma.trackStat.count({ where: { date, trackId: { in: ids }, totalStreams: { gte: 1e9 } } });
+    const { songs } = await artistSongs(a.id);
+    const n = songs.length;
+    const over1b = songs.filter((x) => x.total >= 1e9).length;
     out.asOf = date;
     out.sources.push(SRC.songs);
-    out.headline = `${b(a.name)} has ${b(n)} ${n === 1 ? "song" : "songs"} in kworb's all-time most-streamed list, ${b(over1b)} of them with over 1 billion streams.`;
-    const top = await topSongsFor(a.id, plan.limit);
+    out.headline = `${b(a.name)} has ${b(n)} ${n === 1 ? "song" : "songs"} in kworb's most-streamed lists (songs with over 100 million streams), ${b(over1b)} of them with over 1 billion streams.`;
+    const top = { rows: songs.slice(0, plan.limit) };
     out.table = {
       columns: [COL.rank("#"), COL.track(), COL.total(date), COL.daily(date)],
       rows: top.rows.map((r, i) => ({ rank: i + 1, track: trackRef(r.id, r.title, r.artistName), total: r.total, daily: r.daily })),
@@ -1655,7 +1699,73 @@ function clarify(out: Partial_, message: string): Partial_ {
 
 // ---------------------------------------------------------------------------
 
+/** "The 10th most streamed ...": run the ranking down to that place, then answer with that row. */
+async function executeNth(plan: QueryPlan, nth: number): Promise<Partial_> {
+  const around = 5;
+  const out = await executePlan({ ...plan, nth: null, singular: false, limit: Math.max(plan.limit, nth + (nth > 10 ? around : 0)) });
+  if (out.status !== "ok" || !out.table) return out;
+  if (plan.metric === "release_year") {
+    out.assumptions.push(`kworb gives release years, not exact dates, so I can't pick out a single ${ordinal(nth)} song; here is the list in order.`);
+    return out;
+  }
+  const { rows, columns } = out.table;
+  const row = rows[nth - 1];
+  if (!row) {
+    out.headline = rows.length
+      ? `There's no ${ordinal(nth)} place to show: only ${b(rows.length)} ${rows.length === 1 ? "entry is" : "entries are"} in the data for that. Here ${rows.length === 1 ? "it is" : "they are"}.`
+      : out.headline;
+    return out;
+  }
+
+  const cell = row.track ?? row.album ?? row.artist;
+  const name = typeof cell === "object" && cell !== null ? cell.label : String(cell ?? "");
+  const label = (c: Cell | undefined): string | null => (c == null ? null : typeof c === "object" ? c.label : String(c));
+  const credit = row.track != null ? (typeof row.track === "object" ? (row.track.sub ?? null) : null) : row.album != null ? label(row.artist) : null;
+  const who = `${b(name)}${credit ? ` by ${credit}` : ""}`;
+  const daily = plan.metric === "daily_streams";
+  const what = plan.entityType === "album" || row.album != null ? "album" : row.track != null ? "song" : "artist";
+  const isChart = columns.some((c) => c.key === "change" && c.format === "change");
+  if (isChart) {
+    out.headline = `${who} is ${plan.filters.artist || plan.filters.newEntriesOnly || plan.filters.enteredTopN ? `${ordinal(nth)} among these entries, at ${b(`#${fmtInt(row.rank as number)}`)}` : b(`#${fmtInt(row.rank as number)}`)} on the ${chartName(plan.country, plan.chartType)} for ${fmtDate(out.asOf)}${row.streams != null ? `, with ${b(fmtInt(row.streams as number))} streams` : ""}.`;
+  } else if (plan.intent === "chart_records" || plan.intent === "movers") {
+    const key = plan.intent === "movers" ? "change" : plan.metric === "top10_runs" ? "top10" : plan.metric === "peak_streams" ? "peakStreams" : plan.metric === "chart_runs" ? "runs" : "total";
+    const col = columns.find((c) => c.key === key) ?? columns[2];
+    const v = row[col.key];
+    out.headline = `${who} is ${b(ordinal(nth))} in this ranking${typeof v === "number" ? ` (${col.label}: ${b(col.format === "signed" ? fmtSigned(v) : fmtInt(v))})` : ""}.`;
+  } else {
+    const key = ["listeners", "year"].find((k) => row[k] != null) ?? (daily ? "daily" : "total");
+    const unit = key === "listeners" ? "monthly listeners" : key === "year" ? `streams in ${plan.filters.streamYear}` : key === "daily" ? `streams on ${fmtDate(out.asOf)}` : "all-time streams";
+    const range = rangePhrase(plan.filters.releasedFrom, plan.filters.releasedTo);
+    const place = b(`${ordinal(nth)} ${plan.order === "asc" ? "least" : "most"}-streamed`);
+    const when = `${key === "daily" ? " right now" : ""}${key !== "year" && range ? ` ${range}` : ""}`;
+    const amount = b(fmtInt(row[key] as number));
+    const artist = plan.filters.artist ? (await findArtists(plan.filters.artist, 1))[0]?.item.name : null;
+    out.headline =
+      key === "listeners"
+        ? `${who} has the ${b(`${ordinal(nth)} most`)} monthly listeners on Spotify, with ${amount}.`
+        : artist
+          ? `${artist}'s ${place} ${what}${when} on Spotify is ${b(name)}, with ${amount} ${unit}.`
+          : `${who} is the ${place} ${what}${when} on Spotify, with ${amount} ${unit}.`;
+  }
+  // Show the place with its neighbours rather than hundreds of rows above it.
+  if (nth > 10) {
+    const from = Math.max(0, nth - 1 - around);
+    out.table = { ...out.table, rows: rows.slice(from, nth + around) };
+    out.chart = undefined;
+    out.details = [`Showing places ${from + 1} to ${Math.min(rows.length, nth + around)}.`];
+  } else {
+    out.details = out.details.filter((d) => !/showing \d/i.test(d));
+  }
+  if (name) out.suggestions = [what === "song" ? `How many streams does ${name} have?` : `What are ${what === "album" ? credit : name}'s most streamed songs?`, ...out.suggestions.slice(1)];
+  return out;
+}
+
 export async function executePlan(plan: QueryPlan): Promise<Partial_> {
+  if (plan.nth != null && plan.nth > 1) {
+    const out = await executeNth(plan, plan.nth);
+    out.assumptions = [...new Set(out.assumptions)];
+    return out;
+  }
   let out: Partial_;
   switch (plan.intent) {
     case "top_tracks":

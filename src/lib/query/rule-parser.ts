@@ -64,6 +64,31 @@ function detectMinStreams(q: string): number | null {
   return n * (/^b/.test(m[2]) ? 1e9 : 1e6);
 }
 
+const ORDINALS = [
+  "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
+  "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth",
+];
+const ORDINAL = `(\\d{1,4})\\s?(?:st|nd|rd|th)|(${ORDINALS.join("|")})`;
+const SUPERLATIVE = "most|biggest|highest|top|best|largest|longest|greatest";
+
+/**
+ * A single place in a ranking: "10th most streamed song", "second biggest artist", "#5 song".
+ * Returns the place and the question without it ("most streamed song").
+ */
+export function detectNth(original: string): { nth: number; rest: string } | null {
+  const value = (digits?: string, word?: string) => (digits ? Number(digits) : ORDINALS.indexOf(word!.toLowerCase()) + 1);
+  let m = original.match(new RegExp(`\\b(?:${ORDINAL})[\\s-]+(?=(?:${SUPERLATIVE})\\b)`, "i"));
+  // "10th on the UK chart", "in 10th place on ..."
+  m ??= original.match(new RegExp(`\\b(?:in\\s+)?(?:${ORDINAL})(?:\\s+place)?(?=\\s+(?:on|in)\\s+the\\b.*\\bchart\\b)`, "i"));
+  if (m) {
+    const nth = value(m[1], m[2]);
+    return nth >= 1 ? { nth, rest: (original.slice(0, m.index) + original.slice(m.index! + m[0].length)).replace(/\s+/g, " ").trim() } : null;
+  }
+  const num = original.match(/(?:#|\bnumber\s+|\bno\.?\s*)(\d{1,4})\s+(?=(?:song|track|artist|album|hit)\b)/i);
+  if (num && Number(num[1]) > 1) return { nth: Number(num[1]), rest: original.replace(num[0], "top ") };
+  return null;
+}
+
 interface Detected {
   country: string | null;
   chartType: "daily" | "weekly" | null;
@@ -158,7 +183,7 @@ function stripYear(name: string): string {
 }
 
 function filterArtist(q: string): string | null {
-  const m = q.match(/\b(?:songs|tracks|hits)\s+(?:by|from)\s+(.+?)(?=\s+(?:in|on|by|with|ranked|sorted|this|last|right|of all)\b|[?.!]|$)/i);
+  const m = q.match(/\b(?:songs?|tracks?|hits?)\s+(?:by|from)\s+(.+?)(?=\s+(?:in|on|by|with|ranked|sorted|this|last|right|of all)\b|[?.!]|$)/i);
   if (!m) return null;
   const name = cleanEntity(m[1]);
   if (/^(daily|total|monthly|all[- ]time|streams?|listeners|the most)\b/i.test(name)) return null;
@@ -169,7 +194,7 @@ function filterArtist(q: string): string | null {
 
 /** "Taylor Swift's most streamed songs" → "Taylor Swift" (but not "today's" or "Spotify's"). */
 function possessiveArtist(q: string): string | null {
-  const m = q.match(/^(?:what (?:are|is)\s+|show(?: me)?\s+)?(?:the\s+)?(.+?)['’]s\s+(?:\d+\s+)?(?:most[- ]streamed|biggest|top|best|most popular)\b/i);
+  const m = q.match(/^(?:what (?:are|is|was)\s+|what['’]?s\s+|show(?: me)?\s+)?(?:the\s+)?(.+?)['’]s\s+(?:\d+\s+)?(?:most[- ]streamed|biggest|top|best|most popular)\b/i);
   if (!m || /^(?:this|last|today|tonight|spotify|the world|\d{4}|this year|last year)$/i.test(m[1].trim())) return null;
   return cleanEntity(m[1]) || null;
 }
@@ -188,6 +213,18 @@ function parseNumberPhrase(q: string): number | null {
 const FOLLOW_UP = /^(?:(?:and|ok|okay|now|so)\s+)?(?:what about|how about|and|same (?:for|in)|now (?:for|in|show)|show (?:me )?(?:the )?(?:top )?\d+|instead|what if)\b/i;
 
 export function parseWithRules(question: string, context: TurnContext[] = []): QueryPlan {
+  // "And the 11th?" keeps the previous ranking and moves to another place in it.
+  const bare = question.trim().match(new RegExp(`^(?:(?:and|ok|okay|now|so)\\s+)?(?:(?:what|how) about\\s+)?(?:the\\s+)?(?:${ORDINAL})(?:\\s+(?:one|place))?[?.!]*$`, "i"));
+  const last = context.at(-1)?.plan;
+  if (bare && last) return sanitizePlan({ ...last, nth: bare[1] ? Number(bare[1]) : ORDINALS.indexOf(bare[2].toLowerCase()) + 1, assumptions: [] });
+
+  const place = detectNth(question);
+  if (!place) return parseQuestionWithRules(question, context);
+  const plan = parseQuestionWithRules(place.rest, context);
+  return sanitizePlan({ ...plan, nth: place.nth, singular: place.nth === 1 });
+}
+
+function parseQuestionWithRules(question: string, context: TurnContext[]): QueryPlan {
   const original = question.trim();
   const q = original.toLowerCase();
   const d = detect(original);
@@ -198,7 +235,10 @@ export function parseWithRules(question: string, context: TurnContext[] = []): Q
     const plan: QueryPlan = { ...prev, assumptions: [] };
     if (d.country) plan.country = d.country;
     if (d.chartType) plan.chartType = d.chartType;
-    if (d.limit) plan.limit = d.limit;
+    if (d.limit) {
+      plan.limit = d.limit;
+      plan.nth = null;
+    }
     if (d.window) plan.window = d.window;
     if (d.date) plan.date = d.date;
     const rel = detectRelease(original);
