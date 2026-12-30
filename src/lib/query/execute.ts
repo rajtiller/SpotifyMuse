@@ -235,11 +235,13 @@ async function topTracks(plan: QueryPlan): Promise<Partial_> {
 }
 
 /** An artist's songs, ranked from every list kworb publishes (its all-time list alone stops at 2,500 songs). */
-async function topTracksByArtist(plan: QueryPlan, artist: ArtistMatch, date: string, out: Partial_): Promise<Partial_> {
+async function topTracksByArtist(plan: QueryPlan, artist: ArtistMatch, listDate: string, out: Partial_): Promise<Partial_> {
   const daily = plan.metric === "daily_streams";
   const { minStreams, maxStreams } = plan.filters;
   const value = (s: { total: number; daily: number | null }) => (daily ? s.daily : s.total);
   const found = await artistSongs(artist.id);
+  const date = found.date ?? listDate;
+  out.asOf = date;
   const all = found.songs
     .filter((s) => (minStreams == null || s.total >= minStreams) && (maxStreams == null || s.total <= maxStreams) && value(s) != null)
     .sort((x, y) => (plan.order === "asc" ? value(x)! - value(y)! : value(y)! - value(x)!));
@@ -779,7 +781,8 @@ async function artistStatsInner(plan: QueryPlan): Promise<Partial_> {
 async function topSongsFor(artistId: string, limit: number) {
   const date = (await datesFor("trackStat"))[0];
   if (!date) return { date: null, rows: [] };
-  return { date, rows: (await artistSongs(artistId)).songs.slice(0, limit) };
+  const found = await artistSongs(artistId);
+  return { date: found.date ?? date, rows: found.songs.slice(0, limit) };
 }
 
 async function compare(plan: QueryPlan): Promise<Partial_> {
@@ -1272,9 +1275,10 @@ async function count(plan: QueryPlan): Promise<Partial_> {
       const r = await chart({ ...plan, intent: "chart", limit: 100, filters: { ...plan.filters, artist: a.name } });
       return r;
     }
-    const date = (await datesFor("trackStat"))[0];
-    if (!date) return noData(out, "the all-time songs list");
-    const { songs } = await artistSongs(a.id);
+    const latest = (await datesFor("trackStat"))[0];
+    if (!latest) return noData(out, "the all-time songs list");
+    const { songs, date: songsDate } = await artistSongs(a.id);
+    const date = songsDate ?? latest;
     const n = songs.length;
     const over1b = songs.filter((x) => x.total >= 1e9).length;
     out.asOf = date;
