@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { countryName } from "@/lib/countries";
+import { artistSongs } from "@/lib/query/artist-songs";
 
 /** Latest chart date per (country, chartType). */
 async function latestChartDates() {
@@ -37,14 +38,7 @@ export async function getArtist(id: string) {
     lDate ? prisma.listenerStat.findUnique({ where: { artistId_date: { artistId: id, date: lDate } } }) : null,
     prisma.artistStat.findMany({ where: { artistId: id }, orderBy: { date: "asc" }, take: 400 }),
     prisma.listenerStat.findMany({ where: { artistId: id }, orderBy: { date: "asc" }, take: 400 }),
-    tDate
-      ? prisma.trackStat.findMany({
-          where: { date: tDate, trackId: { in: trackIds } },
-          orderBy: { totalStreams: "desc" },
-          take: 50,
-          include: { track: true },
-        })
-      : [],
+    artistSongs(id).then((r) => r.songs.slice(0, 50)),
     currentCharts(trackIds),
   ]);
   return { artist, stat, listeners, streamHistory, listenerHistory, songs, charts, dates: { tDate, aDate, lDate } };

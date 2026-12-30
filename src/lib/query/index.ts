@@ -4,7 +4,7 @@ import { logger } from "@/lib/logger";
 import { executePlan } from "./execute";
 import { llmAvailable, parseWithClaude } from "./llm-parser";
 import { sanitizePlan, type QueryPlan, type TurnContext } from "./plan";
-import { parseWithRules } from "./rule-parser";
+import { detectNth, parseWithRules } from "./rule-parser";
 import type { Answer } from "./types";
 
 const log = logger("ask");
@@ -24,6 +24,9 @@ export async function parseQuestion(question: string, context: TurnContext[]): P
   if (llmAvailable()) {
     try {
       const plan = await parseWithClaude(question, context);
+      // Never answer "the 10th" with #1 because the parser overlooked the place.
+      const nth = detectNth(question)?.nth;
+      if (nth != null && nth > 1) plan.nth = nth;
       planCache.set(key, plan);
       return { plan, parser: "claude" };
     } catch (e) {

@@ -49,6 +49,11 @@ export const QueryPlanSchema = z.object({
   direction: z.enum(["gainers", "losers"]),
   limit: z.number().int().describe("How many rows to show, 1-100. Use 10 unless the question says otherwise."),
   singular: z.boolean().describe('True when the question asks for a single answer ("the most ...", "who has the highest ...")'),
+  nth: z
+    .number()
+    .int()
+    .nullable()
+    .describe('The one place asked for in a ranking: 10 for "10th most streamed song", 2 for "second biggest". Null when no place is named'),
   order: z.enum(["desc", "asc"]),
   tracks: z
     .array(z.object({ title: z.string(), artist: z.string().nullable() }))
@@ -99,6 +104,7 @@ export function defaultPlan(overrides: Partial<QueryPlan> = {}): QueryPlan {
     direction: "gainers",
     limit: 10,
     singular: false,
+    nth: null,
     order: "desc",
     tracks: [],
     artists: [],
@@ -119,6 +125,9 @@ export function defaultPlan(overrides: Partial<QueryPlan> = {}): QueryPlan {
   };
 }
 
+/** The furthest place "Nth most ..." questions can ask for. */
+export const MAX_NTH = 1000;
+
 /** Clamp and tidy a plan from any parser. */
 export function sanitizePlan(p: QueryPlan): QueryPlan {
   const limit = Number.isFinite(p.limit) ? Math.min(100, Math.max(1, Math.round(p.limit))) : 10;
@@ -129,6 +138,7 @@ export function sanitizePlan(p: QueryPlan): QueryPlan {
     ...p,
     filters: { ...p.filters, releasedFrom: releasedFrom ?? null, releasedTo: releasedTo ?? null },
     limit,
+    nth: p.nth != null && Number.isFinite(p.nth) && p.nth >= 1 ? Math.min(MAX_NTH, Math.round(p.nth)) : null,
     country: country === "uk" ? "gb" : country === "world" || country === "worldwide" ? "global" : country,
     date: /^\d{4}-\d{2}-\d{2}$/.test(p.date) || p.date === "previous" ? p.date : "latest",
     tracks: p.tracks.filter((t) => t.title.trim()).slice(0, 6),

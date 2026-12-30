@@ -56,6 +56,7 @@ How to choose fields:
 - "yesterday", "today", "right now", "currently" all mean date "latest" (kworb publishes yesterday's data). A specific date → YYYY-MM-DD.
 - UK → "gb". Default country "global", chartType "daily", limit 10, order desc, window "1d", direction "gainers".
 - Use singular true when a single winner is asked for; keep limit at 10 so the table shows context.
+- "10th most streamed song by X", "second biggest artist", "#5 song in the UK" → nth 10, 2, 5, with singular false and the rest of the plan as for the full ranking. "Top 10" is a limit, not nth. Leave nth null when no place is named.
 - Record any interpretation you made of an ambiguous question in assumptions (short, plain sentences).
 - If a follow-up refers to an earlier turn ("what about the UK?", "and weekly?", "show 20"), start from the previous plan and change only what the follow-up changes.
 - Use clarify only when no reasonable reading exists; use unsupported for things kworb cannot know (album sales, YouTube, revenue, lyrics, exact release dates).`;
